@@ -1,0 +1,122 @@
+name: Build Unsigned IPA (Kryos Signal)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-and-verify:
+    runs-on: macos-26
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify or install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Ensure AppIcon PNGs exist
+        run: |
+          if [ ! -f Sources/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png ]; then
+            python3 -c "import PIL" 2>/dev/null || python3 -m pip install --user --break-system-packages pillow || python3 -m pip install --user pillow
+            python3 Scripts/generate_app_icon.py
+          fi
+          ls -lh Sources/Resources/Assets.xcassets/AppIcon.appiconset/
+
+      - name: Generate Xcode project
+        run: |
+          xcodegen generate
+
+      - name: Resolve SPM dependencies
+        run: |
+          xcodebuild -resolvePackageDependencies -scheme KryosSignal -project KryosSignal.xcodeproj
+
+      - name: Run Unit Test Suite on iOS Simulator
+        run: |
+          SIM_ID=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          data = json.load(sys.stdin)
+          devices = data.get('devices', {})
+          candidates = []
+          for runtime, items in sorted(devices.items(), reverse=True):
+              if 'iOS' not in runtime:
+                  continue
+              for d in items:
+                  if d.get('isAvailable') and 'iPhone' in d.get('name', ''):
+                      candidates.append((d['name'], d['udid']))
+          preferred = [u for n, u in candidates if 'iPhone 16' in n]
+          print(preferred[0] if preferred else (candidates[0][1] if candidates else ''))
+          ")
+          if [ -z "$SIM_ID" ]; then
+            echo "ERROR: No available iPhone simulator found."
+            exit 1
+          fi
+          echo "Using Simulator UDID: $SIM_ID"
+          xcodebuild test \
+            -project KryosSignal.xcodeproj \
+            -scheme KryosSignal \
+            -destination "platform=iOS Simulator,id=$SIM_ID" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build Unsigned Release Device App
+        run: |
+          xcodebuild build \
+            -project KryosSignal.xcodeproj \
+            -scheme KryosSignal \
+            -sdk iphoneos \
+            -configuration Release \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            ENABLE_BITCODE=NO
+
+      - name: Stage Payload & Run LiveContainer Audit Gate
+        run: |
+          set -euo pipefail
+          rm -rf Payload KryosSignal-unsigned.ipa
+          mkdir -p Payload
+          APP_PATH="build/Build/Products/Release-iphoneos/KryosSignal.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "ERROR: Built app not found at $APP_PATH"
+            exit 1
+          fi
+          cp -R "$APP_PATH" Payload/KryosSignal.app
+
+          echo "=== LiveContainer Audit Gate 1: Zero PlugIns ==="
+          if [ -d "Payload/KryosSignal.app/PlugIns" ]; then
+            echo "FAIL: PlugIns directory detected inside KryosSignal.app"
+            exit 1
+          fi
+
+          echo "=== LiveContainer Audit Gate 2: Zero Nested Dynamic Frameworks ==="
+          if [ -d "Payload/KryosSignal.app/Frameworks" ]; then
+            NESTED=$(find Payload/KryosSignal.app/Frameworks -mindepth 2 \( -name "*.framework" -o -name "*.dylib" \))
+            if [ -n "$NESTED" ]; then
+              echo "FAIL: Nested frameworks/dylibs detected:"
+              echo "$NESTED"
+              exit 1
+            fi
+          fi
+
+          echo "=== LiveContainer Audit Gate 3: Strip Signatures & Provisioning ==="
+          find Payload/KryosSignal.app -name "_CodeSignature" -type d -exec rm -rf {} +
+          find Payload/KryosSignal.app -name "embedded.mobileprovision" -type f -delete
+
+          echo "=== Packaging KryosSignal-unsigned.ipa ==="
+          zip -qry KryosSignal-unsigned.ipa Payload
+          ls -lh KryosSignal-unsigned.ipa
+
+      - name: Upload Unsigned IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KryosSignal-unsigned.ipa
+          path: KryosSignal-unsigned.ipa
+          retention-days: 30
