@@ -13,7 +13,7 @@ packages:
     from: 7.0.0
   LightweightChartsIOS:
     url: https://github.com/tradingview/LightweightChartsIOS
-    exactVersion: 5.1.0
+    exactVersion: 5.2.0
 
 settings:
   base:
