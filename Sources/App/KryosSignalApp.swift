@@ -94,23 +94,23 @@ public final class KryosAppState: ObservableObject {
             expiryMismatchWarning: false
         )
 
-        var eventSink: (@Sendable ([QXPassiveEvent]) async -> Void)?
+        let sinkBox = EventSinkBox()
         self.bridgeController = QuotexBridgeController(
             initialHost: "qxbroker.com",
             frameParser: frameParser,
             configStore: configStore,
             onEvents: { events in
-                if let sink = eventSink { await sink(events) }
+                await sinkBox.send(events)
             }
         )
         self.socketActor = QuotexSocketActor(
             frameParser: frameParser,
             onEvents: { events in
-                if let sink = eventSink { await sink(events) }
+                await sinkBox.send(events)
             }
         )
 
-        eventSink = { [weak self] events in
+        sinkBox.set { [weak self] events in
             await self?.handlePassiveEvents(events)
         }
 
@@ -447,5 +447,25 @@ public struct KryosSignalApp: App {
                 }
             }
         }
+    }
+}
+
+
+/// Thread-safe late-bound event sink (avoids capturing a mutable local var in @Sendable closures).
+final class EventSinkBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var sink: (@Sendable ([QXPassiveEvent]) async -> Void)?
+
+    func set(_ newSink: @escaping @Sendable ([QXPassiveEvent]) async -> Void) {
+        lock.lock(); sink = newSink; lock.unlock()
+    }
+
+    private func current() -> (@Sendable ([QXPassiveEvent]) async -> Void)? {
+        lock.lock(); defer { lock.unlock() }
+        return sink
+    }
+
+    func send(_ events: [QXPassiveEvent]) async {
+        if let current = current() { await current(events) }
     }
 }

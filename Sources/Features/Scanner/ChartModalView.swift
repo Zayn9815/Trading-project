@@ -55,25 +55,20 @@ private struct LightweightChartRepresentable: UIViewRepresentable {
     let candles: [ClosedCandle]
     let showSMCMarkers: Bool
 
+    final class Coordinator {
+        var series: CandlestickSeries?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeUIView(context: Context) -> LightweightCharts {
-        let chart = LightweightCharts()
-        let options = ChartOptions(
-            layout: LayoutOptions(
-                background: .solid(color: ChartColor(rawValue: "#050F20")),
-                textColor: ChartColor(rawValue: "#8FB3D4")
-            )
-        )
-        chart.applyOptions(options: options)
+        let chart = LightweightCharts(options: KryosChartStyle.chartOptions())
+        context.coordinator.series = chart.addCandlestickSeries(options: KryosChartStyle.candlestickOptions())
         return chart
     }
 
     func updateUIView(_ uiView: LightweightCharts, context: Context) {
-        let series = uiView.addCandlestickSeries(options: CandlestickSeriesOptions(
-            upColor: ChartColor(rawValue: "#1EF5A8"),
-            downColor: ChartColor(rawValue: "#FF4D5E"),
-            wickUpColor: ChartColor(rawValue: "#1EF5A8"),
-            wickDownColor: ChartColor(rawValue: "#FF4D5E")
-        ))
+        guard let series = context.coordinator.series else { return }
         let data = candles.map { bar in
             CandlestickData(
                 time: .utc(timestamp: bar.openTime),
@@ -87,14 +82,9 @@ private struct LightweightChartRepresentable: UIViewRepresentable {
 
         if showSMCMarkers, candles.count >= 10 {
             let last = candles[candles.count - 1]
-            let marker = SeriesMarker(
-                time: .utc(timestamp: last.openTime),
-                position: .aboveBar,
-                shape: .arrowDown,
-                color: ChartColor(rawValue: "#29D6FF"),
-                text: "SMC"
-            )
-            series.setMarkers(data: [marker])
+            series.setMarkers(data: [KryosChartStyle.smcMarker(at: last.openTime)])
+        } else {
+            series.setMarkers(data: [])
         }
     }
 }
