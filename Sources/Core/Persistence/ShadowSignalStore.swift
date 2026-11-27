@@ -331,7 +331,7 @@ public actor ShadowSignalStore: ShadowSignalStoring {
 
         if isCooling {
             // Check shadow recovery since quarantine entered
-            let recoveryRows = rows.filter { ($0["was_quarantined_shadow"] as Int? ?? 0) == 1 || (($0["target_expiry_time"] as Double? ?? 0) >= (enteredAt ?? 0)) }
+            let recoveryRows = rows.filter { ($0["was_quarantined_shadow"] as Int? ?? 0) == 1 || (($0["target_expiry_time"] as Double? ?? 0) > (enteredAt ?? 0)) }
             let recCount = recoveryRows.count
             let recWins = recoveryRows.filter { ($0["outcome"] as String?) == "win" }.count
             if recCount >= 15 && (Double(recWins) / Double(recCount)) > (pBE + 0.05) {

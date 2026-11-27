@@ -115,6 +115,10 @@ public actor ServerClockSync: ServerClockSyncing {
         let idx = min(clean.count - 1, Int(floor(0.95 * Double(clean.count - 1))))
         let p95 = clean[idx]
 
+        // Do not seed the EWMA until enough samples exist; seeding on a single (possibly
+        // lag-burst) sample would bias the smoothed offset for dozens of ticks.
+        guard offsetSamples.count >= minConvergenceSamples else { return }
+
         if let prev = smoothedOffset {
             smoothedOffset = ewmaAlpha * p95 + (1.0 - ewmaAlpha) * prev
         } else {

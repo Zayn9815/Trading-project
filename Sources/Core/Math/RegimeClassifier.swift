@@ -168,7 +168,7 @@ public enum RegimeClassifier {
         // Heteroscedasticity-robust asymptotic variance theta(q)
         var theta = 0.0
         let denomDelta = sumSq1 * sumSq1
-        if denomDelta > eps {
+        if denomDelta > 0 {
             for j in 1..<q {
                 var num = 0.0
                 for t in j..<nq {
