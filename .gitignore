@@ -1,0 +1,24 @@
+# Xcode & SwiftPM
+.DS_Store
+*.xcodeproj
+*.xcworkspace
+xcuserdata/
+DerivedData/
+build/
+.build/
+.swiftpm/
+Package.resolved
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Local Secrets / Backups
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.env
