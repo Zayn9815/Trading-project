@@ -82,8 +82,9 @@ public actor LedgerStore<Mode: LedgerMode>: LedgerStoring {
         }
     }
 
-    public func syncStartingEquityIfNeeded(_ equity: Double, for utcDay: String = Self.utcDayString(for: Date())) throws {
+    public func syncStartingEquityIfNeeded(_ equity: Double, for utcDayOverride: String? = nil) throws {
         guard equity > 0 else { return }
+        let utcDay = utcDayOverride ?? Self.utcDayString(for: Date())
         try pool.write { db in
             try db.execute(
                 sql: """
