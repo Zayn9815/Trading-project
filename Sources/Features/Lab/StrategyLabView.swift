@@ -271,12 +271,10 @@ public struct StrategyLabView: View {
         let verified = appState.protocolConfig.verifiedExpirySlots
         let thermal = thermalMonitor.policy.state
         let engine = appState.walkForwardEngine
-        Task.detached(priority: .userInitiated) {
+        Task(priority: .userInitiated) {
             let res = try? await engine.run(config: cfg, verifiedExpirySlots: verified, thermalTier: thermal)
-            await MainActor.run {
-                self.outcome = res
-                self.isRunning = false
-            }
+            self.outcome = res
+            self.isRunning = false
         }
     }
 }

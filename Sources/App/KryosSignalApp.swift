@@ -93,27 +93,22 @@ public final class KryosAppState: ObservableObject {
             expiryMismatchWarning: false
         )
 
-        var eventSink: (@Sendable ([QXPassiveEvent]) async -> Void)?
         self.bridgeController = QuotexBridgeController(
             initialHost: "qxbroker.com",
             frameParser: frameParser,
-            configStore: configStore,
-            onEvents: { events in
-                if let sink = eventSink { await sink(events) }
-            }
+            configStore: configStore
         )
-        self.socketActor = QuotexSocketActor(
-            frameParser: frameParser,
-            onEvents: { events in
-                if let sink = eventSink { await sink(events) }
-            }
-        )
+        self.socketActor = QuotexSocketActor(frameParser: frameParser)
 
-        eventSink = { [weak self] events in
+        let handler: @Sendable ([QXPassiveEvent]) async -> Void = { [weak self] events in
             await self?.handlePassiveEvents(events)
         }
+        self.bridgeController.setEventHandler(handler)
 
-        Task { await self.bootstrapAsync() }
+        Task {
+            await self.socketActor.setEventHandler(handler)
+            await self.bootstrapAsync()
+        }
     }
 
     private func bootstrapAsync() async {

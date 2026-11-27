@@ -2,6 +2,7 @@ import Foundation
 import WebKit
 import Combine
 
+@MainActor
 private final class WeakScriptMessageProxy: NSObject, WKScriptMessageHandler {
     weak var target: QuotexBridgeController?
 
@@ -23,7 +24,7 @@ public final class QuotexBridgeController: NSObject, ObservableObject, WKNavigat
 
     private let frameParser: QuotexFrameParser
     private let configStore: ProtocolConfigStore
-    private let onEvents: @Sendable ([QXPassiveEvent]) async -> Void
+    private var onEvents: (@Sendable ([QXPassiveEvent]) async -> Void)?
     private var proxy: WeakScriptMessageProxy?
     private var isCleanedUp = false
 
@@ -31,7 +32,7 @@ public final class QuotexBridgeController: NSObject, ObservableObject, WKNavigat
         initialHost: String = "qxbroker.com",
         frameParser: QuotexFrameParser,
         configStore: ProtocolConfigStore,
-        onEvents: @escaping @Sendable ([QXPassiveEvent]) async -> Void
+        onEvents: (@Sendable ([QXPassiveEvent]) async -> Void)? = nil
     ) {
         self.currentHost = initialHost
         self.frameParser = frameParser
@@ -65,6 +66,10 @@ public final class QuotexBridgeController: NSObject, ObservableObject, WKNavigat
         self.webView.isOpaque = false
         self.webView.backgroundColor = .clear
         self.webView.scrollView.backgroundColor = .clear
+    }
+
+    public func setEventHandler(_ handler: @escaping @Sendable ([QXPassiveEvent]) async -> Void) {
+        self.onEvents = handler
     }
 
     public func loadActiveMirror() {
@@ -156,8 +161,9 @@ public final class QuotexBridgeController: NSObject, ObservableObject, WKNavigat
         case "dom_sentiment":
             if let sym = body["symbol"] as? String, !sym.isEmpty,
                let ratio = body["callRatio"] as? Double {
+                let handler = self.onEvents
                 Task {
-                    await onEvents([.depthSentimentUpdated(symbol: sym, callRatio: ratio)])
+                    await handler?([.depthSentimentUpdated(symbol: sym, callRatio: ratio)])
                 }
             }
         default:
@@ -168,10 +174,11 @@ public final class QuotexBridgeController: NSObject, ObservableObject, WKNavigat
     private func dispatchParsedEvents(_ events: [QXPassiveEvent]) async {
         for ev in events {
             if case .activeChartSymbolChanged(let sym) = ev {
-                await MainActor.run { self.activeSymbol = sym }
+                self.activeSymbol = sym
             }
         }
-        await onEvents(events)
+        let handler = self.onEvents
+        await handler?(events)
     }
 
     private static func extractEventHint(_ frame: String) -> String {

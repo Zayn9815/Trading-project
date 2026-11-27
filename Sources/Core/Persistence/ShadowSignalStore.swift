@@ -123,7 +123,8 @@ public actor ShadowSignalStore: ShadowSignalStoring {
             var touchedPooledKeys: Set<String> = []
             for row in pending {
                 let id: String = row["id"]
-                let dir = TradeDirection(rawValue: row["direction"]) ?? .call
+                let dirRaw: String = row["direction"]
+                let dir = TradeDirection(rawValue: dirRaw) ?? .call
                 let entry: Double = row["entry_price"]
                 let lag1: Double? = row["price_lag_1s"]
                 let pooledKey: String = row["pooled_key"]
@@ -199,11 +200,13 @@ public actor ShadowSignalStore: ShadowSignalStoring {
             if selectedFilter.isEmpty {
                 allKeys = try String.fetchAll(db, sql: "SELECT DISTINCT pooled_key FROM shadow_signals WHERE outcome IN ('win', 'loss')")
             } else {
-                let placeholders = Array(repeating: "?", count: selectedFilter.count).joined(separator: ",")
+                let ordered = Array(selectedFilter)
+                let placeholders = Array(repeating: "?", count: ordered.count).joined(separator: ",")
+                let args = StatementArguments(ordered.map { $0 as (any DatabaseValueConvertible)? })
                 allKeys = try String.fetchAll(
                     db,
                     sql: "SELECT DISTINCT pooled_key FROM shadow_signals WHERE outcome IN ('win', 'loss') AND symbol IN (\(placeholders))",
-                    arguments: StatementArguments(Array(selectedFilter))
+                    arguments: args
                 )
             }
 
@@ -237,8 +240,10 @@ public actor ShadowSignalStore: ShadowSignalStoring {
                     sql: "SELECT promotion_status, is_cooling_down FROM pooled_promotions WHERE pooled_key = ?",
                     arguments: [key.storageKey]
                 )
-                let currentStatus = StrategyPromotionStatus(rawValue: existingRow?["promotion_status"] ?? "shadowOnly") ?? .shadowOnly
-                let isCooling = (existingRow?["is_cooling_down"] as Int? ?? 0) == 1
+                let statusStr: String = (existingRow?["promotion_status"] as String?) ?? "shadowOnly"
+                let currentStatus = StrategyPromotionStatus(rawValue: statusStr) ?? .shadowOnly
+                let coolingInt: Int = (existingRow?["is_cooling_down"] as Int?) ?? 0
+                let isCooling = coolingInt == 1
 
                 var nextStatus = currentStatus
                 if currentStatus == .demoForwardTesting && total >= 200 && isSig && !isCooling {
@@ -271,10 +276,11 @@ public actor ShadowSignalStore: ShadowSignalStoring {
                 arguments: [epoch]
             )
             return rows.map { row in
-                ShadowSignalRecord(
+                let dirRaw: String = row["direction"]
+                return ShadowSignalRecord(
                     id: row["id"],
                     symbol: row["symbol"],
-                    direction: TradeDirection(rawValue: row["direction"]) ?? .call,
+                    direction: TradeDirection(rawValue: dirRaw) ?? .call,
                     candleOpenTime: row["candle_open_time"],
                     targetExpiryTime: row["target_expiry_time"],
                     entryPrice: row["entry_price"],
@@ -316,14 +322,19 @@ public actor ShadowSignalStore: ShadowSignalStoring {
             sql: "SELECT is_cooling_down, quarantine_entered_at FROM pooled_promotions WHERE pooled_key = ?",
             arguments: [pooledKey]
         )
-        var isCooling = (promoRow?["is_cooling_down"] as Int? ?? 0) == 1
+        let coolingVal: Int = (promoRow?["is_cooling_down"] as Int?) ?? 0
+        var isCooling = coolingVal == 1
         var enteredAt: Double? = promoRow?["quarantine_entered_at"]
 
         let avgPayout = rows.compactMap { $0["payout_decimal"] as Double? }.reduce(0, +) / Double(rows.count)
         let pBE = StatisticalCalibration.breakEvenProbability(payoutDecimal: avgPayout)
 
         if isCooling {
-            let recoveryRows = rows.filter { ($0["was_quarantined_shadow"] as Int? ?? 0) == 1 || (($0["target_expiry_time"] as Double? ?? 0) >= (enteredAt ?? 0)) }
+            let recoveryRows = rows.filter {
+                let wasQ: Int = ($0["was_quarantined_shadow"] as Int?) ?? 0
+                let expT: Double = ($0["target_expiry_time"] as Double?) ?? 0
+                return wasQ == 1 || expT >= (enteredAt ?? 0)
+            }
             let recCount = recoveryRows.count
             let recWins = recoveryRows.filter { ($0["outcome"] as String?) == "win" }.count
             if recCount >= 15 && (Double(recWins) / Double(recCount)) > (pBE + 0.05) {
@@ -387,14 +398,21 @@ public actor ShadowSignalStore: ShadowSignalStoring {
             sql: "SELECT promotion_status, is_cooling_down, quarantine_entered_at, holm_significant, total_buckets_m FROM pooled_promotions WHERE pooled_key = ?",
             arguments: [key.storageKey]
         )
-        let status = StrategyPromotionStatus(rawValue: promoRow?["promotion_status"] ?? "shadowOnly") ?? .shadowOnly
-        let isCooling = (promoRow?["is_cooling_down"] as Int? ?? 0) == 1
+        let statusStr: String = (promoRow?["promotion_status"] as String?) ?? "shadowOnly"
+        let status = StrategyPromotionStatus(rawValue: statusStr) ?? .shadowOnly
+        let coolingVal: Int = (promoRow?["is_cooling_down"] as Int?) ?? 0
+        let isCooling = coolingVal == 1
         let enteredAt: Double? = promoRow?["quarantine_entered_at"]
-        let holmSig = (promoRow?["holm_significant"] as Int? ?? 0) == 1
-        let m = promoRow?["total_buckets_m"] as Int? ?? 0
+        let holmInt: Int = (promoRow?["holm_significant"] as Int?) ?? 0
+        let holmSig = holmInt == 1
+        let m: Int = (promoRow?["total_buckets_m"] as Int?) ?? 0
 
         let recoveryRows = isCooling
-            ? rows.filter { ($0["was_quarantined_shadow"] as Int? ?? 0) == 1 || (($0["target_expiry_time"] as Double? ?? 0) > (enteredAt ?? Double.greatestFiniteMagnitude)) }
+            ? rows.filter {
+                let wasQ: Int = ($0["was_quarantined_shadow"] as Int?) ?? 0
+                let expT: Double = ($0["target_expiry_time"] as Double?) ?? 0
+                return wasQ == 1 || expT > (enteredAt ?? Double.greatestFiniteMagnitude)
+            }
             : []
         let recCount = recoveryRows.count
         let recWR: Double? = recCount > 0 ? Double(recoveryRows.filter { ($0["outcome"] as String?) == "win" }.count) / Double(recCount) : nil

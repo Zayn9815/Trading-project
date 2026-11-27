@@ -14,14 +14,18 @@ public actor QuotexSocketActor {
     private var receiveTask: Task<Void, Never>?
     private var outboundFramesSentCount: Int = 0
     private let frameParser: QuotexFrameParser
-    private let onEvents: @Sendable ([QXPassiveEvent]) async -> Void
+    private var onEvents: (@Sendable ([QXPassiveEvent]) async -> Void)?
 
     public init(
         frameParser: QuotexFrameParser,
-        onEvents: @escaping @Sendable ([QXPassiveEvent]) async -> Void
+        onEvents: (@Sendable ([QXPassiveEvent]) async -> Void)? = nil
     ) {
         self.frameParser = frameParser
         self.onEvents = onEvents
+    }
+
+    public func setEventHandler(_ handler: @escaping @Sendable ([QXPassiveEvent]) async -> Void) {
+        self.onEvents = handler
     }
 
     public func currentState() -> ConnectionState {
@@ -126,10 +130,10 @@ public actor QuotexSocketActor {
                 switch message {
                 case .string(let text):
                     let events = await frameParser.parseTextFrame(text, monotonicArrivalSec: monotonic, tickSource: .relay)
-                    if !events.isEmpty { await onEvents(events) }
+                    if !events.isEmpty { await onEvents?(events) }
                 case .data(let data):
                     let events = await frameParser.parseBinaryFrame(data, monotonicArrivalSec: monotonic, tickSource: .relay)
-                    if !events.isEmpty { await onEvents(events) }
+                    if !events.isEmpty { await onEvents?(events) }
                 @unknown default:
                     break
                 }

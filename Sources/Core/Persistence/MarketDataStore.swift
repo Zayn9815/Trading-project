@@ -153,16 +153,18 @@ public actor MarketDataStore {
     }
 
     public static func rowToCandle(_ row: Row) -> ClosedCandle {
-        ClosedCandle(
+        let tfSec: Int = row["timeframe_sec"]
+        let psRaw: String = (row["payout_source"] as String?) ?? "syntheticFallback"
+        return ClosedCandle(
             symbol: row["symbol"],
-            timeframe: Timeframe(rawValue: row["timeframe_sec"]) ?? .m1,
+            timeframe: Timeframe(rawValue: tfSec) ?? .m1,
             openTime: row["open_time"],
             open: row["open"],
             high: row["high"],
             low: row["low"],
             close: row["close"],
             payoutPct: row["payout_pct"],
-            payoutSource: PayoutSource(rawValue: row["payout_source"] ?? "syntheticFallback") ?? .syntheticFallback,
+            payoutSource: PayoutSource(rawValue: psRaw) ?? .syntheticFallback,
             priceAtT0: row["price_t0"],
             priceAtT05: row["price_t05"],
             priceAtT10: row["price_t10"],
