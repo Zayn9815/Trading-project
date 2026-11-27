@@ -95,7 +95,7 @@ public final class ThermalBudgetMonitor: ObservableObject {
         policy = ThermalPolicy.forState(state)
     }
 
-    public static func effectivePairCap(userSelectionCount: Int, thermalState: ProcessInfo.ThermalState) -> Int {
+    nonisolated public static func effectivePairCap(userSelectionCount: Int, thermalState: ProcessInfo.ThermalState) -> Int {
         let tierCap = ThermalPolicy.forState(thermalState).maxActivePairs
         return min(max(0, userSelectionCount), tierCap)
     }
