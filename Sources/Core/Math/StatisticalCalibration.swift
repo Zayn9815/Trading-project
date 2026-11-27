@@ -75,11 +75,11 @@ public enum StatisticalCalibration {
         let p = min(max(p0, 1e-9), 1.0 - 1e-9)
         let logP = log(p)
         let logQ = log(1.0 - p)
-        let logFactN = lgamma(Double(total + 1))
+        let logFactN = logGamma(Double(total + 1))
 
         var sum = 0.0
         for k in kMin...total {
-            let logChoose = logFactN - lgamma(Double(k + 1)) - lgamma(Double(total - k + 1))
+            let logChoose = logFactN - logGamma(Double(k + 1)) - logGamma(Double(total - k + 1))
             let logProb = logChoose + Double(k) * logP + Double(total - k) * logQ
             sum += exp(logProb)
         }
@@ -120,4 +120,12 @@ public enum StatisticalCalibration {
         let z = abs(p1 - p2) / se
         return min(max(erfc(z / sqrt(2.0)), 0.0), 1.0)
     }
+}
+
+
+/// Unambiguous `lgamma` wrapper (Darwin overlays expose both Double and tuple-returning overloads).
+@inline(__always)
+private func logGamma(_ x: Double) -> Double {
+    let result: Double = lgamma(x)
+    return result
 }
