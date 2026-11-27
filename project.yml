@@ -1,0 +1,84 @@
+name: KryosSignal
+options:
+  bundleIdPrefix: com.kryossignal.quant
+  deploymentTarget:
+    iOS: "17.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+  defaultConfig: Release
+
+packages:
+  GRDB:
+    url: https://github.com/groue/GRDB.swift
+    from: 7.0.0
+  LightweightChartsIOS:
+    url: https://github.com/tradingview/LightweightChartsIOS
+    exactVersion: 5.1.0
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGN_IDENTITY: ""
+    ENABLE_BITCODE: "NO"
+    TARGETED_DEVICE_FAMILY: "1"
+
+targets:
+  KryosSignal:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Sources
+        excludes:
+          - App/Info.plist
+          - Core/Network/WebSocketSniffer.js
+          - Core/Network/AssetSwitchHelper.js
+      - path: Sources/Core/Network/WebSocketSniffer.js
+        buildPhase: resources
+      - path: Sources/Core/Network/AssetSwitchHelper.js
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kryossignal.quant.ios
+        PRODUCT_NAME: KryosSignal
+        MARKETING_VERSION: "1.3.0"
+        CURRENT_PROJECT_VERSION: "1"
+        INFOPLIST_FILE: Sources/App/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: "NO"
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
+    dependencies:
+      - package: GRDB
+        product: GRDB
+      - package: LightweightChartsIOS
+        product: LightweightCharts
+
+  SignalEngineTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Tests/SignalEngineTests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kryossignal.quant.ios.tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/KryosSignal.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/KryosSignal"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        GENERATE_INFOPLIST_FILE: "YES"
+    dependencies:
+      - target: KryosSignal
+
+schemes:
+  KryosSignal:
+    build:
+      targets:
+        KryosSignal: all
+        SignalEngineTests: [test]
+    test:
+      config: Debug
+      targets:
+        - SignalEngineTests
