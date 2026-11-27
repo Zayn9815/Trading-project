@@ -9,6 +9,10 @@ public struct RawStrategySetup: Sendable, Equatable {
     public let notes: String
 }
 
+/// Live Market Quantitative Strategy Engine:
+/// - `liveMeanReversion1m5m`: Asian/Late-NY, `meanReverting`, `ouHalfLifeBars <= 6.0`, BB(20, 2.0) breach + reclaim, RSI(3) & RSI(14), rejection wick >= 30%
+/// - `liveTrendPullback1m5m`: London/NY Overlap, `trending`, `CHOP(14) < 38.2`, Kalman velocity aligned, EMA(9/20) ribbon pullback, Stoch(5,3,3) turn, body >= 50%
+/// - `liveStructural30m1h`: Strict 3-bar delayed swing pivots (`High[3] == Highest(High, 7)`), ATR FVG (`> 0.35 * ATR`), ATR Liquidity Sweep (`> 0.25 * ATR` + reclaim), Discount/Premium
 public enum LiveStrategyEngine {
     private static let eps = 1e-12
 
@@ -42,6 +46,7 @@ public enum LiveStrategyEngine {
         regime: RegimeSnapshot,
         verifiedSlots: Set<ExpiryHorizon>
     ) -> RawStrategySetup? {
+        // Require Asian or Late-NY session + valid OU mean-reversion half-life <= 6.0 bars
         guard regime.session == .asian || regime.session == .lateNY else { return nil }
         guard let halfLife = regime.ouHalfLifeBars, halfLife <= 6.0 else { return nil }
 
@@ -67,6 +72,7 @@ public enum LiveStrategyEngine {
             verifiedSlots: verifiedSlots
         )
 
+        // CALL reversal: t-1 breached lower BB, RSI(3) < 10 & RSI(14) < 30; bar t closes back inside, RSI(3) re-crosses > 10, lower wick >= 30%
         if prev.close < bbPrev.lower && rsi3[n - 2] < 10.0 && rsi14[n - 2] < 30.0 &&
             curr.close > bbCurr.lower && rsi3[n - 1] >= 10.0 && (lowerWick / range) >= 0.30 {
             let quality = min(100.0, 72.0 + (30.0 - rsi14[n - 2]) * 0.6 + (lowerWick / range) * 25.0)
@@ -80,6 +86,7 @@ public enum LiveStrategyEngine {
             )
         }
 
+        // PUT reversal
         if prev.close > bbPrev.upper && rsi3[n - 2] > 90.0 && rsi14[n - 2] > 70.0 &&
             curr.close < bbCurr.upper && rsi3[n - 1] <= 90.0 && (upperWick / range) >= 0.30 {
             let quality = min(100.0, 72.0 + (rsi14[n - 2] - 70.0) * 0.6 + (upperWick / range) * 25.0)
@@ -116,6 +123,7 @@ public enum LiveStrategyEngine {
         let body = abs(curr.close - curr.open)
         guard (body / range) >= 0.50 else { return nil }
 
+        // Optional 30m EMA(8/21) alignment + 3-bar slope when higher TF bars are available
         var htfBias: TradeDirection?
         if let htf = higherTFCandles, htf.count >= 25 {
             let hCloses = ContiguousArray(htf.map(\.close))
@@ -131,6 +139,7 @@ public enum LiveStrategyEngine {
             }
         }
 
+        // Strict Trend-Continuation Guard: Kalman velocity sign must align (blocks counter-trend)
         if regime.kalmanVelocity > 0 && ema9[n - 1] > ema20[n - 1] && (htfBias == nil || htfBias == .call) {
             let pulledIntoRibbon = curr.low <= ema9[n - 1] && curr.close > ema9[n - 1] && curr.close > curr.open
             let stochTurningUp = stoch[n - 1].k > stoch[n - 2].k && stoch[n - 1].k < 65.0
@@ -166,6 +175,8 @@ public enum LiveStrategyEngine {
         return nil
     }
 
+    /// Strict 3-bar delayed Structural SMC engine (Live 30m/1h ONLY, zero lookahead).
+    /// Swing pivot at index `p = i - 3` is readable ONLY after bar `i` closes (`High[p] == Highest(High, p-3...p+3)`).
     public static func evaluateStructuralSMC(
         candles: [ClosedCandle],
         timeframe: Timeframe,
@@ -177,6 +188,7 @@ public enum LiveStrategyEngine {
         let curr = candles[n - 1]
         let currATR = max(atr[n - 1], eps)
 
+        // Identify strictly causal 3-bar delayed swing highs & swing lows (only indices <= n - 4)
         var lastSwingHigh: Double?
         var lastSwingLow: Double?
         for p in 3...(n - 4) {
@@ -191,6 +203,7 @@ public enum LiveStrategyEngine {
         let midPoint = 0.5 * (swingH + swingL)
         let expiry: ExpiryHorizon = (timeframe == .h1) ? .s3600 : .s1800
 
+        // Check unmitigated ATR FVG on (n-3, n-2, n-1) and ATR Liquidity Sweep on curr
         let c0 = candles[n - 3]
         let c2 = candles[n - 1]
         let bullFVG = (c2.low - c0.high) > (0.35 * currATR)
@@ -201,7 +214,9 @@ public enum LiveStrategyEngine {
         let bullSweep = (curr.low < swingL) && (curr.close > swingL) && (lowerWick > 0.25 * currATR)
         let bearSweep = (curr.high > swingH) && (curr.close < swingH) && (upperWick > 0.25 * currATR)
 
+        // Discount zone CALL (with bullish FVG or sweep + reclaim)
         if curr.close <= midPoint && (bullFVG || bullSweep) && curr.close > curr.open {
+            // In trending regime, block counter-trend against Kalman velocity
             if regime.regime == .trending && regime.kalmanVelocity < 0 { return nil }
             let quality = 75.0 + (bullFVG ? 10.0 : 0.0) + (bullSweep ? 12.0 : 0.0)
             return RawStrategySetup(
@@ -214,6 +229,7 @@ public enum LiveStrategyEngine {
             )
         }
 
+        // Premium zone PUT
         if curr.close >= midPoint && (bearFVG || bearSweep) && curr.close < curr.open {
             if regime.regime == .trending && regime.kalmanVelocity > 0 { return nil }
             let quality = 75.0 + (bearFVG ? 10.0 : 0.0) + (bearSweep ? 12.0 : 0.0)

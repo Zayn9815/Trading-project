@@ -9,6 +9,8 @@ public struct CalibrationResult: Sendable, Equatable {
     public let expectedValue: Double
 }
 
+/// Beta-Binomial shrinkage calibration, Wilson 95% CI, exact one-sided binomial p-value,
+/// and pooled Holm-Bonferroni FWER (`alpha = 0.05`).
 public enum StatisticalCalibration {
     public static let shrinkageKappa: Double = 30.0
     public static let labShrinkageK: Double = 30.0
@@ -65,6 +67,7 @@ public enum StatisticalCalibration {
         return (max(0.0, center - margin), min(1.0, center + margin))
     }
 
+    /// Exact one-sided upper-tail binomial p-value `P(X >= wins | n, p0)` computed in log-space via `lgamma`.
     public static func exactOneSidedBinomialPValue(wins: Int, total: Int, nullProb p0: Double) -> Double {
         guard total > 0 else { return 1.0 }
         let kMin = min(max(0, wins), total)
@@ -83,6 +86,7 @@ public enum StatisticalCalibration {
         return min(max(sum, 0.0), 1.0)
     }
 
+    /// Pooled Holm-Bonferroni FWER step-down procedure across all `M` evaluated buckets (never dropping failed buckets).
     public static func holmBonferroniAdjustedSignificance(
         pValuesByKey: [PooledStrategyKey: Double],
         alpha: Double = 0.05
@@ -105,6 +109,7 @@ public enum StatisticalCalibration {
         return result
     }
 
+    /// Exact two-proportion z-test two-sided p-value (used for OTC Flat vs. In-Trade L5R Forensics).
     public static func twoProportionZTestPValue(k1: Int, n1: Int, k2: Int, n2: Int) -> Double {
         guard n1 > 0, n2 > 0 else { return 1.0 }
         let p1 = Double(k1) / Double(n1)

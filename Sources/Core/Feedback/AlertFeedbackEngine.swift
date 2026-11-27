@@ -3,6 +3,10 @@ import CoreHaptics
 import AVFoundation
 import AudioToolbox
 
+/// Tactile, Voice, and v1.4 In-Memory Synthesized Earcon Feedback Engine.
+/// - `CHHapticEngine` signatures: CALL ascending double tap, PUT descending heavy double thud,
+///   TOXIC/health 0.25s buzz, ARMING soft single tap (`AudioServicesPlaySystemSound` fallback).
+/// - v1.4 Opt-In Ultra-Short Synthesized Earcons (<120ms sine-envelope PCM buffers generated in memory; zero bundled audio assets).
 @MainActor
 public final class AlertFeedbackEngine: ObservableObject {
     @Published public var earconsEnabled: Bool = false
@@ -97,6 +101,7 @@ public final class AlertFeedbackEngine: ObservableObject {
         }
     }
 
+    /// Generates a clean sub-120ms sine-envelope PCM buffer in memory (zero bundled `.mp3`/`.wav` assets).
     private func playSynthesizedEarcon(frequencies: [Double], durationMs: Double) {
         guard audioCoordinator.ensureEngineRunningForEarcon() else { return }
         let sampleRate: Double = 44_100
@@ -113,6 +118,7 @@ public final class AlertFeedbackEngine: ObservableObject {
             let freq = frequencies[segIdx]
             let t = Double(i) / sampleRate
             let norm = Double(i) / Double(max(1, Int(totalFrames) - 1))
+            // Smooth Hann-like attack/release envelope
             let env = sin(Double.pi * norm)
             channelData[i] = Float(0.22 * env * sin(2.0 * Double.pi * freq * t))
         }

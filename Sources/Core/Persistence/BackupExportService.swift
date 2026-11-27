@@ -1,6 +1,8 @@
 import Foundation
 import GRDB
 
+/// Performs WAL-safe SQLite backups and Strategy Lab CSV exports into `Documents/Backups/<ISO8601>/`.
+/// Never opens live WAL SQLite databases directly over external/SMB volumes.
 public actor BackupExportService {
     private let bootstrap: DatabaseBootstrap
 

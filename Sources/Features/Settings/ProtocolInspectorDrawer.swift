@@ -1,5 +1,10 @@
 import SwiftUI
 
+/// Protocol Inspector Drawer:
+/// - Live raw WebSocket frame ring buffer & TickSource badges
+/// - Hot-editable mirror hosts, `instruments/list` column indices (1,2,5,14,18), DOM selectors, and `verifiedExpirySlots`
+/// - v1.4 OTC "Flat vs. In-Trade" L5R Forensics (gated behind "Collecting sample (X/50)" below 50)
+/// - Interactive Day-1 iPhone Protocol Spike Checklist (a–g).
 public struct ProtocolInspectorDrawer: View {
     @EnvironmentObject private var appState: KryosAppState
     @Environment(\.dismiss) private var dismiss
@@ -17,6 +22,7 @@ public struct ProtocolInspectorDrawer: View {
                 ArcticGlassTheme.canvasTop.ignoresSafeArea()
 
                 List {
+                    // v1.4 OTC Flat vs. In-Trade L5R Forensics
                     Section("OTC Flat vs. In-Trade L5R Forensics (\(appState.activeChartSymbol))") {
                         if let rep = l5rForensics {
                             HStack {

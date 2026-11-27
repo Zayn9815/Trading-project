@@ -58,6 +58,7 @@
       });
     }
 
+    // Outbound ws.send is left 100% untouched on the native WebSocket instance.
     return ws;
   }
 
@@ -72,6 +73,7 @@
     configurable: true
   });
 
+  // Passive DOM sentiment observer (reads crowd call % bar if present; never clicks or modifies DOM)
   let lastSentimentPush = 0;
   setInterval(function() {
     const now = Date.now();

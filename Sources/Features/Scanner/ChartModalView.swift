@@ -1,6 +1,8 @@
 import SwiftUI
 import LightweightCharts
 
+/// Lazy on-demand `LightweightChartsIOS` modal sheet.
+/// Mounted ONLY when the user explicitly opens a pair chart (never mounted simultaneously with visible Split-Deck).
 public struct ChartModalView: View {
     @EnvironmentObject private var appState: KryosAppState
     @Environment(\.dismiss) private var dismiss
@@ -27,14 +29,11 @@ public struct ChartModalView: View {
                     .pickerStyle(.segmented)
                     .padding(.horizontal)
 
-                    LightweightChartRepresentable(
-                        candles: candles,
-                        showSMCMarkers: pair.marketKind == .live && (selectedTimeframe == .m30 || selectedTimeframe == .h1)
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .padding(.horizontal)
-                    .padding(.bottom)
+                    LightweightChartRepresentable(candles: candles, showSMCMarkers: pair.marketKind == .live && (selectedTimeframe == .m30 || selectedTimeframe == .h1))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .padding(.horizontal)
+                        .padding(.bottom)
                 }
             }
             .navigationTitle("\(pair.displayName) (\(pair.marketKind.rawValue.uppercased()))")
@@ -56,35 +55,25 @@ private struct LightweightChartRepresentable: UIViewRepresentable {
     let candles: [ClosedCandle]
     let showSMCMarkers: Bool
 
-    @MainActor
-    final class Coordinator {
-        var series: CandlestickSeries?
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator()
-    }
-
     func makeUIView(context: Context) -> LightweightCharts {
+        let chart = LightweightCharts()
         let options = ChartOptions(
             layout: LayoutOptions(
-                background: .solid(color: ChartColor(hex: 0x050F20)),
-                textColor: ChartColor(hex: 0x8FB3D4)
+                background: .solid(color: ChartColor(rawValue: "#050F20")),
+                textColor: ChartColor(rawValue: "#8FB3D4")
             )
         )
-        let chart = LightweightCharts(options: options)
-        let series = chart.addCandlestickSeries(options: CandlestickSeriesOptions(
-            upColor: ChartColor(hex: 0x1EF5A8),
-            downColor: ChartColor(hex: 0xFF4D5E),
-            wickUpColor: ChartColor(hex: 0x1EF5A8),
-            wickDownColor: ChartColor(hex: 0xFF4D5E)
-        ))
-        context.coordinator.series = series
+        chart.applyOptions(options: options)
         return chart
     }
 
     func updateUIView(_ uiView: LightweightCharts, context: Context) {
-        guard let series = context.coordinator.series else { return }
+        let series = uiView.addCandlestickSeries(options: CandlestickSeriesOptions(
+            upColor: ChartColor(rawValue: "#1EF5A8"),
+            downColor: ChartColor(rawValue: "#FF4D5E"),
+            wickUpColor: ChartColor(rawValue: "#1EF5A8"),
+            wickDownColor: ChartColor(rawValue: "#FF4D5E")
+        ))
         let data = candles.map { bar in
             CandlestickData(
                 time: .utc(timestamp: bar.openTime),
@@ -95,5 +84,17 @@ private struct LightweightChartRepresentable: UIViewRepresentable {
             )
         }
         series.setData(data: data)
+
+        if showSMCMarkers, candles.count >= 10 {
+            let last = candles[candles.count - 1]
+            let marker = SeriesMarker(
+                time: .utc(timestamp: last.openTime),
+                position: .aboveBar,
+                shape: .arrowDown,
+                color: ChartColor(rawValue: "#29D6FF"),
+                text: "SMC"
+            )
+            series.setMarkers(data: [marker])
+        }
     }
 }

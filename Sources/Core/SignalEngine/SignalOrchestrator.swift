@@ -1,5 +1,7 @@
 import Foundation
 
+/// Central Quantitative Signal Orchestrator enforcing Selection, Thermal Cap, Pin-Risk,
+/// Regime, OU Half-Life, Crowd-Trap, Health Kill-Switch, Calibration, Promotion, and Exposure Guard.
 public actor SignalOrchestrator {
     private var scanMode: ScanMode = .focus
     private var selectedPairs: [SelectedPairConfig] = []
@@ -123,6 +125,8 @@ public actor SignalOrchestrator {
         }
     }
 
+    /// Evaluates a closed candle for a selected pair through all 5 quantitative layers.
+    /// Returns a `SignalCandidate` (which may be `isShadowOnly = true` when collecting forward `N`).
     public func evaluateClosedCandle(
         _ candle: ClosedCandle,
         pairConfig: SelectedPairConfig,
@@ -153,6 +157,7 @@ public actor SignalOrchestrator {
         var toxicScore = 0.0
 
         if pairConfig.marketKind == .live {
+            // Live pre-gates: news blackout + external reference price anomaly guard
             let inNews = await externalFeeds.isInHighImpactNewsBlackout(
                 symbol: candle.symbol,
                 marketKind: .live,
@@ -219,6 +224,7 @@ public actor SignalOrchestrator {
         let entryEpoch = candle.openTime + Double(candle.timeframe.rawValue)
         let expiryEpoch = entryEpoch + Double(effectiveHorizon.rawValue)
 
+        // Suppress Live FX 1h signals crossing daily rollover (21:55–22:10 GMT)
         if BinaryExpiryCalculator.crossesLiveFXRolloverBlackout(
             entryServerEpoch: entryEpoch,
             expiryServerEpoch: expiryEpoch,

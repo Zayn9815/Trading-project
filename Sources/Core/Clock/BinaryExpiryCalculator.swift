@@ -1,8 +1,11 @@
 import Foundation
 
+/// Computes Quotex TIME/TIMER expiry epochs, enforces 1m 30s purchase lockout,
+/// maps OU half-life bars to verified runtime expiry slots, and suppresses Live FX 1h rollover crossings.
 public struct BinaryExpiryCalculator: Sendable {
     public init() {}
 
+    /// Maps an OU mean-reversion half-life (in bars) to desired bar count before slot resolution.
     public static func desiredBarsForOUHalfLife(_ halfLifeBars: Double) -> Int? {
         guard halfLifeBars.isFinite, halfLifeBars > 0, halfLifeBars <= 6.0 else { return nil }
         if halfLifeBars <= 2.0 {
@@ -14,6 +17,7 @@ public struct BinaryExpiryCalculator: Sendable {
         }
     }
 
+    /// Maps OU half-life + signal timeframe to a verified `ExpiryHorizon` slot.
     public static func resolveHorizonFromOU(
         halfLifeBars: Double?,
         signalTimeframe: Timeframe,
@@ -36,6 +40,7 @@ public struct BinaryExpiryCalculator: Sendable {
         return (requested, effective, effective != requested)
     }
 
+    /// Validates expiry target epoch, 1m 30s purchase lockout, and optional Quotex UI drift (> +/-5s).
     public static func validateExpiry(
         nowServerEpoch: TimeInterval,
         requestedHorizon: ExpiryHorizon,
@@ -56,6 +61,7 @@ public struct BinaryExpiryCalculator: Sendable {
             let currentBucketStart = floor(nowServerEpoch / dur) * dur
             let elapsedInBucket = nowServerEpoch - currentBucketStart
             if effective == .s60 {
+                // Quotex 1m purchase lockout at 30s into the minute
                 if elapsedInBucket > 30.0 {
                     isCutoffLocked = true
                     targetEpoch = currentBucketStart + (2.0 * dur)
@@ -95,11 +101,13 @@ public struct BinaryExpiryCalculator: Sendable {
         )
     }
 
+    /// `NEXT_CANDLE` 1m entries are permitted strictly within T+0s...T+3s of candle open.
     public static func isWithinNextCandle1mEntryWindow(nowServerEpoch: TimeInterval, candleOpenTime: TimeInterval) -> Bool {
         let elapsed = nowServerEpoch - candleOpenTime
         return elapsed >= 0.0 && elapsed <= 3.0
     }
 
+    /// Suppresses Live FX 1h signals whose lifetime crosses the 21:55–22:10 GMT daily rollover window.
     public static func crossesLiveFXRolloverBlackout(
         entryServerEpoch: TimeInterval,
         expiryServerEpoch: TimeInterval,
@@ -108,8 +116,8 @@ public struct BinaryExpiryCalculator: Sendable {
     ) -> Bool {
         guard marketKind == .live, horizon == .s3600 else { return false }
         let secondsPerDay = 86_400.0
-        let blackoutStart = 21.0 * 3600.0 + 55.0 * 60.0
-        let blackoutEnd = 22.0 * 3600.0 + 10.0 * 60.0
+        let blackoutStart = 21.0 * 3600.0 + 55.0 * 60.0 // 21:55 GMT
+        let blackoutEnd = 22.0 * 3600.0 + 10.0 * 60.0   // 22:10 GMT
 
         let entryDayStart = floor(entryServerEpoch / secondsPerDay) * secondsPerDay
         for dayOffset in 0...1 {

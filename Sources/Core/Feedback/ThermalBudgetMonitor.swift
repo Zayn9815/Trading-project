@@ -15,33 +15,64 @@ public struct ThermalPolicy: Sendable, Equatable {
         switch state {
         case .nominal:
             return ThermalPolicy(
-                state: .nominal, maxActivePairs: 5, freezeSparklines: false, disableBlurGlass: false,
-                pauseIntrabar: false, pauseStrategyLab: false, stopPiPAndAudio: false, bootstrapPathsCap: 10_000
+                state: .nominal,
+                maxActivePairs: 5,
+                freezeSparklines: false,
+                disableBlurGlass: false,
+                pauseIntrabar: false,
+                pauseStrategyLab: false,
+                stopPiPAndAudio: false,
+                bootstrapPathsCap: 10_000
             )
         case .fair:
             return ThermalPolicy(
-                state: .fair, maxActivePairs: 3, freezeSparklines: true, disableBlurGlass: false,
-                pauseIntrabar: false, pauseStrategyLab: false, stopPiPAndAudio: false, bootstrapPathsCap: 2_500
+                state: .fair,
+                maxActivePairs: 3,
+                freezeSparklines: true,
+                disableBlurGlass: false,
+                pauseIntrabar: false,
+                pauseStrategyLab: false,
+                stopPiPAndAudio: false,
+                bootstrapPathsCap: 2_500
             )
         case .serious:
             return ThermalPolicy(
-                state: .serious, maxActivePairs: 2, freezeSparklines: true, disableBlurGlass: true,
-                pauseIntrabar: true, pauseStrategyLab: true, stopPiPAndAudio: false, bootstrapPathsCap: 2_500
+                state: .serious,
+                maxActivePairs: 2,
+                freezeSparklines: true,
+                disableBlurGlass: true,
+                pauseIntrabar: true,
+                pauseStrategyLab: true,
+                stopPiPAndAudio: false,
+                bootstrapPathsCap: 2_500
             )
         case .critical:
             return ThermalPolicy(
-                state: .critical, maxActivePairs: 1, freezeSparklines: true, disableBlurGlass: true,
-                pauseIntrabar: true, pauseStrategyLab: true, stopPiPAndAudio: true, bootstrapPathsCap: 0
+                state: .critical,
+                maxActivePairs: 1,
+                freezeSparklines: true,
+                disableBlurGlass: true,
+                pauseIntrabar: true,
+                pauseStrategyLab: true,
+                stopPiPAndAudio: true,
+                bootstrapPathsCap: 0
             )
         @unknown default:
             return ThermalPolicy(
-                state: .fair, maxActivePairs: 3, freezeSparklines: true, disableBlurGlass: false,
-                pauseIntrabar: false, pauseStrategyLab: false, stopPiPAndAudio: false, bootstrapPathsCap: 2_500
+                state: .fair,
+                maxActivePairs: 3,
+                freezeSparklines: true,
+                disableBlurGlass: false,
+                pauseIntrabar: false,
+                pauseStrategyLab: false,
+                stopPiPAndAudio: false,
+                bootstrapPathsCap: 2_500
             )
         }
     }
 }
 
+/// Publishes the 4-tier `ProcessInfo.thermalState` policy so effective pair cap obeys `min(userSelectionCount, thermalTierCap)`.
 @MainActor
 public final class ThermalBudgetMonitor: ObservableObject {
     @Published public private(set) var policy: ThermalPolicy

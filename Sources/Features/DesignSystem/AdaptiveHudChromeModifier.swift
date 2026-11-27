@@ -1,5 +1,9 @@
 import SwiftUI
 
+/// Adaptive Arctic Glass chrome modifier:
+/// - iOS 26+ (when nominal/fair thermal & Reduce Transparency off): uses native Liquid Glass `.glassEffect(.regular, in: ...)`
+/// - iOS 17–18: frosted `.ultraThinMaterial` + sapphire glass tint + specular 1px hairline border
+/// - Thermal `.serious`/`.critical` or Reduce Transparency: opaque `#0D1F38` + `#254A73` stroke
 public struct AdaptiveHudChromeModifier: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     public let cornerRadius: CGFloat

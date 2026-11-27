@@ -28,6 +28,7 @@ public actor QuotexFrameParser {
         pendingBinaryQueue.count
     }
 
+    /// Parses an inbound Engine.IO v3 text frame (`0`, `2`, `3`, `40`, `42[...]`, `451-[...]`).
     public func parseTextFrame(
         _ frame: String,
         monotonicArrivalSec: Double,
@@ -72,6 +73,7 @@ public actor QuotexFrameParser {
         return []
     }
 
+    /// Parses an inbound binary frame belonging to the oldest queued `451-` header (FIFO).
     public func parseBinaryFrame(
         _ rawData: Data,
         monotonicArrivalSec: Double,
@@ -82,6 +84,7 @@ public actor QuotexFrameParser {
         }
         let header = pendingBinaryQueue.removeFirst()
 
+        // Strip leading Socket.IO binary packet marker byte 0x04 if present
         let payloadData: Data
         if let firstByte = rawData.first, firstByte == 0x04 {
             payloadData = rawData.dropFirst()
@@ -275,6 +278,7 @@ public actor QuotexFrameParser {
                let high = Self.asDouble(row[3]),
                let low = Self.asDouble(row[4]),
                open > 0, high > 0, low > 0, close > 0 {
+                // Quotex history rows can be [ts, open, close, high, low] or [ts, open, high, low, close]
                 let trueHigh = max(open, close, high, low)
                 let trueLow = min(open, close, high, low)
                 bars.append(ClosedCandle(

@@ -13,6 +13,8 @@ public struct PassiveFillRecord: Sendable, Equatable, Identifiable {
     public let isWin: Bool?
 }
 
+/// Phantom-typed isolated ledger store (`LedgerStore<RealMode>` vs `LedgerStore<DemoMode>`).
+/// Physically separated into `ledger_real.sqlite` (`CHECK (is_demo = 0)`) and `ledger_demo.sqlite` (`CHECK (is_demo = 1)`).
 public actor LedgerStore<Mode: LedgerMode>: LedgerStoring {
     private let pool: DatabasePool
 
@@ -193,6 +195,7 @@ public actor LedgerStore<Mode: LedgerMode>: LedgerStoring {
 }
 
 extension LedgerStore where Mode == DemoMode {
+    /// Isolated Demo sandbox reset: touches ONLY `ledger_demo.sqlite`. Never touches `ledger_real.sqlite` or `shadow_signals.sqlite`.
     public func resetDemoSandbox() throws {
         try pool.write { db in
             try db.execute(sql: "DELETE FROM passive_fills")

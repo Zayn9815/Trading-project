@@ -20,6 +20,8 @@ public struct EWMAVolatilityReading: Sendable, Equatable {
     public let isPinRiskBlocked: Bool
 }
 
+/// Strictly causal, Accelerate (`vDSP`) vectorized technical & volatility indicators.
+/// All functions guard against `NaN`, `Inf`, non-positive `log` inputs, and zero division.
 public enum VectorIndicators {
     private static let eps = 1e-12
 
@@ -43,6 +45,7 @@ public enum VectorIndicators {
         return out
     }
 
+    /// Causal Exponential Moving Average series (same length as input).
     public static func emaSeries(values: ContiguousArray<Double>, period: Int) -> ContiguousArray<Double> {
         guard !values.isEmpty else { return [] }
         let p = max(1, period)
@@ -56,6 +59,7 @@ public enum VectorIndicators {
         return out
     }
 
+    /// Causal Wilder ATR(14) series.
     public static func atrSeries(candles: [ClosedCandle], period: Int = 14) -> ContiguousArray<Double> {
         guard !candles.isEmpty else { return [] }
         let p = max(1, period)
@@ -83,6 +87,7 @@ public enum VectorIndicators {
         return atr
     }
 
+    /// Causal Wilder RSI series.
     public static func rsiSeries(closes: ContiguousArray<Double>, period: Int) -> ContiguousArray<Double> {
         guard !closes.isEmpty else { return [] }
         let p = max(1, period)
@@ -119,6 +124,7 @@ public enum VectorIndicators {
         return out
     }
 
+    /// Causal Bollinger Bands at the final index of `closes` (or any explicit `endIndex`).
     public static func bollingerBand(
         closes: ContiguousArray<Double>,
         endIndex: Int? = nil,
@@ -147,6 +153,7 @@ public enum VectorIndicators {
         )
     }
 
+    /// Causal Stochastic(kPeriod, kSmooth, dSmooth) at the end of `candles`.
     public static func stochasticSeries(
         candles: [ClosedCandle],
         kPeriod: Int = 5,
@@ -189,6 +196,8 @@ public enum VectorIndicators {
         return out
     }
 
+    /// Causal incremental EWMA volatility + Pin-Risk Kill-Switch.
+    /// Seeded strictly from the first 20 log returns; never peeks ahead.
     public static func ewmaVolatilityAndPinRisk(
         candles: [ClosedCandle],
         timeframe: Timeframe
@@ -231,6 +240,7 @@ public enum VectorIndicators {
         }
         let percentile = Double(leCount) / Double(max(1, windowCount))
 
+        // Pin-Risk Doji cluster: >= 3 of last 4 closed bars are doji
         let last4 = candles.suffix(4)
         var dojiCount = 0
         for c in last4 {
@@ -250,6 +260,7 @@ public enum VectorIndicators {
         )
     }
 
+    /// Causal OLS Linear Regression slope and R^2 over the last `period` values.
     public static func linearRegressionR2(values: ContiguousArray<Double>, period: Int) -> (slope: Double, r2: Double) {
         guard values.count >= period, period >= 3 else { return (0.0, 0.0) }
         let start = values.count - period
@@ -275,6 +286,7 @@ public enum VectorIndicators {
         return (sanitize(slope), sanitize(r2))
     }
 
+    /// Vectorized Pearson correlation between two equal-length log-return arrays using `vDSP`.
     public static func pearsonCorrelation(_ a: ContiguousArray<Double>, _ b: ContiguousArray<Double>) -> Double {
         let n = min(a.count, b.count)
         guard n >= 5 else { return 0.0 }

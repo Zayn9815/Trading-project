@@ -1,5 +1,10 @@
 import SwiftUI
 
+/// Ledger & Risk Guard Screen:
+/// - Isolated Real/Demo account switcher & KPI strip
+/// - SessionRiskGuard 5-state pill + live Triple-Anchor lockout countdown + Quarter-Kelly stake cap
+/// - v1.4 Ghost Mirror "Discipline Tax" KPI card (System-Followed vs. Off-Signal FOMO WR/PnL + net Discipline Tax)
+/// - Account-agnostic Shadow Signal Audit Table (Promotion stage, Holm M, coolingDown quarantine & recovery progress).
 public struct LedgerRiskView: View {
     @EnvironmentObject private var appState: KryosAppState
     @EnvironmentObject private var thermalMonitor: ThermalBudgetMonitor
@@ -112,6 +117,7 @@ public struct LedgerRiskView: View {
             .background(Capsule().fill(color))
     }
 
+    /// v1.4 Ghost Mirror "Discipline Tax" KPI Card
     private var disciplineTaxCard: some View {
         let rep = appState.disciplineReport
         return VStack(alignment: .leading, spacing: 10) {

@@ -1,6 +1,8 @@
 import Foundation
 import GRDB
 
+/// Persists closed candles, scan selection, app metadata (`ProtocolConfig`, disclosure acceptance,
+/// signing refresh timestamp), and runs launch-time retention pruning (1m 60d, 5m 90d, 30m/1h 365d).
 public actor MarketDataStore {
     private let pool: DatabasePool
 
@@ -70,6 +72,7 @@ public actor MarketDataStore {
         }
     }
 
+    // MARK: - Scan Selection Persistence
     public func saveSelectedPairs(_ pairs: [SelectedPairConfig]) throws {
         let encoder = JSONEncoder()
         try pool.write { db in
@@ -114,6 +117,7 @@ public actor MarketDataStore {
         }
     }
 
+    // MARK: - App Meta Persistence (GRDB-backed, immune to UserDefaults loss)
     public func setMeta(key: String, value: String) throws {
         try pool.write { db in
             try db.execute(
@@ -153,18 +157,16 @@ public actor MarketDataStore {
     }
 
     public static func rowToCandle(_ row: Row) -> ClosedCandle {
-        let tfSec: Int = row["timeframe_sec"]
-        let psRaw: String = (row["payout_source"] as String?) ?? "syntheticFallback"
-        return ClosedCandle(
+        ClosedCandle(
             symbol: row["symbol"],
-            timeframe: Timeframe(rawValue: tfSec) ?? .m1,
+            timeframe: Timeframe(rawValue: row["timeframe_sec"]) ?? .m1,
             openTime: row["open_time"],
             open: row["open"],
             high: row["high"],
             low: row["low"],
             close: row["close"],
             payoutPct: row["payout_pct"],
-            payoutSource: PayoutSource(rawValue: psRaw) ?? .syntheticFallback,
+            payoutSource: PayoutSource(rawValue: row["payout_source"] ?? "syntheticFallback") ?? .syntheticFallback,
             priceAtT0: row["price_t0"],
             priceAtT05: row["price_t05"],
             priceAtT10: row["price_t10"],

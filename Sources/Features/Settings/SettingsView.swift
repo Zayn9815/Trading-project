@@ -1,5 +1,10 @@
 import SwiftUI
 
+/// Settings View:
+/// - 7-day SideStore / LiveContainer signing countdown bar + "Refreshed Today" button
+/// - "Export Backup Now" WAL-safe backup into `Documents/Backups/`
+/// - Experimental switches (all default `false`), v1.4 Earcons & Voice toggles
+/// - Isolated "Reset Demo Sandbox" (touches ONLY `ledger_demo.sqlite`).
 public struct SettingsView: View {
     @EnvironmentObject private var appState: KryosAppState
     @EnvironmentObject private var feedbackEngine: AlertFeedbackEngine

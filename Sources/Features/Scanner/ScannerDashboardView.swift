@@ -1,5 +1,10 @@
 import SwiftUI
 
+/// Scanner Dashboard:
+/// - Searchable Live/OTC picker populated from passive `instruments/list`
+/// - Focus | Watchlist segmented control
+/// - Drag-reorderable Pinned Watchlist (max 5) with ScoreRingGaugeView, native Canvas sparkline (frozen on .fair+),
+///   multi-select Enabled Timeframes chips (1m/5m/30m/1h), NEXT/CUR entry mode pill (1m CUR hard-blocked), and ChartModalView sheet.
 public struct ScannerDashboardView: View {
     @EnvironmentObject private var appState: KryosAppState
     @EnvironmentObject private var thermalMonitor: ThermalBudgetMonitor
@@ -153,11 +158,13 @@ public struct ScannerDashboardView: View {
 
                 Spacer()
 
+                // Native Canvas Sparkline (frozen on .fair+ thermal tier)
                 if !thermalMonitor.policy.freezeSparklines && points.count >= 2 {
                     SparklineCanvas(points: points)
                         .frame(width: 58, height: 26)
                 }
 
+                // Reorder & Chart modal buttons
                 HStack(spacing: 6) {
                     if index > 0 {
                         Button {
@@ -179,6 +186,7 @@ public struct ScannerDashboardView: View {
                 }
             }
 
+            // Multi-select Enabled Timeframes chips + per-TF Entry Mode
             HStack(spacing: 6) {
                 ForEach(Timeframe.allCases, id: \.self) { tf in
                     let enabled = pair.enabledTimeframes.contains(tf)
@@ -209,6 +217,7 @@ public struct ScannerDashboardView: View {
 
                 Spacer()
 
+                // EntryMode badge (1m CUR hard-blocked)
                 let curAllowed = appState.protocolConfig.enableExperimentalCurrentCandle && pair.enabledTimeframes.contains { $0 != .m1 }
                 Text(curAllowed ? "NEXT / CUR" : "NEXT ONLY")
                     .font(.system(size: 10, weight: .heavy))

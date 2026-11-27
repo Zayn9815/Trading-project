@@ -12,6 +12,7 @@ public struct OTCL5RForensicsReport: Sendable, Equatable {
     public let statusLabel: String
 }
 
+/// OTC Toxic Pair Radar (0–100) + 5-pt Payout-Compression Override + v1.4 Flat vs. In-Trade L5R Forensics.
 public actor OTCToxicPairRadar {
     private struct PayoutSample: Sendable {
         let timestamp: TimeInterval
@@ -25,7 +26,7 @@ public actor OTCToxicPairRadar {
 
     private var payoutHistory: [String: [PayoutSample]] = [:]
     private var l5rObservations: [String: [L5RObservation]] = [:]
-    private let compressionWindowSec: TimeInterval = 600.0
+    private let compressionWindowSec: TimeInterval = 600.0 // 10 minutes
     public static let minInTradeForensicsSample = 50
 
     public init() {}
@@ -37,6 +38,7 @@ public actor OTCToxicPairRadar {
         payoutHistory[symbol] = list
     }
 
+    /// Records a closed OTC candle's `:55 -> :60` reversal (`L5R`) tagged with whether the user passively held an open order.
     public func recordClosedOTCCandleL5R(symbol: String, candle: ClosedCandle, hadActiveOrder: Bool) {
         guard let p55 = candle.second55Price else { return }
         let preDir = p55 - candle.open
@@ -50,6 +52,7 @@ public actor OTCToxicPairRadar {
         l5rObservations[symbol] = obs
     }
 
+    /// Returns Flat vs. In-Trade L5R Forensics. Strictly gated behind `"Collecting sample (X/50)"` below 50 in-trade samples.
     public func l5rForensicsReport(for symbol: String) -> OTCL5RForensicsReport {
         let obs = l5rObservations[symbol] ?? []
         let flat = obs.filter { !$0.hadActiveOrder }
@@ -102,6 +105,7 @@ public actor OTCToxicPairRadar {
     ) -> ToxicRadarReading {
         recordPayout(symbol: symbol, turboPayoutPct: currentTurboPayoutPct, timestamp: nowTimestamp)
 
+        // 1. L5R rate over last 30 candles with second55Price
         let with55 = recentCandles.suffix(30).filter { $0.second55Price != nil }
         let l5rRate: Double
         if !with55.isEmpty {
@@ -114,6 +118,7 @@ public actor OTCToxicPairRadar {
             l5rRate = 0.0
         }
 
+        // 2. Wick-to-Body Ratio (normalized 0...1)
         let sample = recentCandles.suffix(20)
         var wbrAvg = 0.0
         if !sample.isEmpty {
@@ -126,11 +131,13 @@ public actor OTCToxicPairRadar {
             wbrAvg = total / Double(sample.count)
         }
 
+        // 3. Normalized CHOP14 & tickJitterCV
         let normChop = min(max(chop14 / 100.0, 0.0), 1.0)
         let normJitter = min(max(tickJitterCV / 1.5, 0.0), 1.0)
 
         var score = 100.0 * (0.40 * l5rRate + 0.25 * wbrAvg + 0.20 * normChop + 0.15 * normJitter)
 
+        // 4. Payout-Compression Override: >= 5 percentage-point drop within 10 minutes OR < 82% floors ToxicScore at 75
         let hist = payoutHistory[symbol] ?? []
         let maxRecentPayout = hist.map(\.payoutPct).max() ?? currentTurboPayoutPct
         let dropped5Pts = (maxRecentPayout - currentTurboPayoutPct) >= 5.0

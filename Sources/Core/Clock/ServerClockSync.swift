@@ -2,6 +2,8 @@ import Foundation
 import Darwin
 import Network
 
+/// Hampel Min-Delay Upper Envelope server clock synchronizer anchored to `CLOCK_MONOTONIC`.
+/// Immune to wall-clock adjustments and resilient to asymmetric downlink jitter bursts.
 public actor ServerClockSync: ServerClockSyncing {
     private struct RTTSample: Sendable {
         let rtt: Double
@@ -109,6 +111,7 @@ public actor ServerClockSync: ServerClockSyncing {
         let clean = offsetSamples.filter { $0 <= upperBound && $0 >= lowerBound }.sorted()
         guard !clean.isEmpty else { return }
 
+        // P95 upper envelope corresponds to minimum one-way downlink delay
         let idx = min(clean.count - 1, Int(floor(0.95 * Double(clean.count - 1))))
         let p95 = clean[idx]
 

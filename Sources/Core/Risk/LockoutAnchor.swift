@@ -1,6 +1,9 @@
 import Foundation
 import Darwin
 
+/// Triple-Anchor Tamper-Resistant Lockout Evaluator (`kern.boottime` + `CLOCK_MONOTONIC` + server timestamp).
+/// - Same boot session: verifies elapsed monotonic time (`currentMonotonic - startMonotonic >= durationSec`).
+/// - Post-reboot: fails closed offline until server timestamp verifies `nowServerEpoch >= unlockServerEpoch`.
 public enum LockoutAnchorEvaluator {
     public static func currentBootTimeSeconds() -> Int64 {
         var tv = timeval()
@@ -29,6 +32,7 @@ public enum LockoutAnchorEvaluator {
         )
     }
 
+    /// Returns `true` if the lockout is STILL active (fail-closed on clock tampering or post-reboot offline).
     public static func isLockoutActive(
         _ anchor: LockoutAnchor,
         nowServerEpoch: TimeInterval?,
@@ -40,11 +44,13 @@ public enum LockoutAnchorEvaluator {
             if elapsedMonotonic < anchor.durationSec {
                 return true
             }
+            // Monotonic timer satisfied; if server epoch is available, require it to agree too
             if let serverNow = nowServerEpoch {
                 return serverNow < anchor.unlockServerEpoch
             }
             return false
         } else {
+            // Device rebooted: fail closed offline until server verifies unlockServerEpoch
             guard let serverNow = nowServerEpoch else {
                 return true
             }

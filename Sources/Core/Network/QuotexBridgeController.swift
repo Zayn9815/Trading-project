@@ -2,7 +2,7 @@ import Foundation
 import WebKit
 import Combine
 
-@MainActor
+/// Weak proxy to break the retain cycle between `WKUserContentController` and `QuotexBridgeController`.
 private final class WeakScriptMessageProxy: NSObject, WKScriptMessageHandler {
     weak var target: QuotexBridgeController?
 
@@ -15,6 +15,8 @@ private final class WeakScriptMessageProxy: NSObject, WKScriptMessageHandler {
     }
 }
 
+/// Single `@MainActor` owner of the persistent Quotex `WKWebView`.
+/// Lives across tab switches so WebKit never suspends or drops the passive Quotex socket.
 @MainActor
 public final class QuotexBridgeController: NSObject, ObservableObject, WKNavigationDelegate {
     public let webView: WKWebView
@@ -24,7 +26,7 @@ public final class QuotexBridgeController: NSObject, ObservableObject, WKNavigat
 
     private let frameParser: QuotexFrameParser
     private let configStore: ProtocolConfigStore
-    private var onEvents: (@Sendable ([QXPassiveEvent]) async -> Void)?
+    private let onEvents: @Sendable ([QXPassiveEvent]) async -> Void
     private var proxy: WeakScriptMessageProxy?
     private var isCleanedUp = false
 
@@ -32,7 +34,7 @@ public final class QuotexBridgeController: NSObject, ObservableObject, WKNavigat
         initialHost: String = "qxbroker.com",
         frameParser: QuotexFrameParser,
         configStore: ProtocolConfigStore,
-        onEvents: (@Sendable ([QXPassiveEvent]) async -> Void)? = nil
+        onEvents: @escaping @Sendable ([QXPassiveEvent]) async -> Void
     ) {
         self.currentHost = initialHost
         self.frameParser = frameParser
@@ -68,10 +70,6 @@ public final class QuotexBridgeController: NSObject, ObservableObject, WKNavigat
         self.webView.scrollView.backgroundColor = .clear
     }
 
-    public func setEventHandler(_ handler: @escaping @Sendable ([QXPassiveEvent]) async -> Void) {
-        self.onEvents = handler
-    }
-
     public func loadActiveMirror() {
         let host = currentHost
         if let url = URL(string: "https://\(host)/en/trade") {
@@ -84,6 +82,8 @@ public final class QuotexBridgeController: NSObject, ObservableObject, WKNavigat
         loadActiveMirror()
     }
 
+    /// Manually switches the displayed Quotex chart tab when the user taps a Watchlist HUD card.
+    /// Executes strictly in `WKContentWorld.defaultClient` and NEVER touches Call/Put or stake inputs.
     public func switchDisplayedAsset(displayName: String, marketKind: MarketKind) async -> Bool {
         let cfg = await configStore.currentConfig()
         guard let helperURL = Bundle.main.url(forResource: "AssetSwitchHelper", withExtension: "js"),
@@ -122,11 +122,13 @@ public final class QuotexBridgeController: NSObject, ObservableObject, WKNavigat
         webView.navigationDelegate = nil
     }
 
+    // MARK: - Jetsam Recovery
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         isConnected = false
         loadActiveMirror()
     }
 
+    // MARK: - Passive Telemetry Ingestion
     fileprivate func handleScriptMessage(_ message: WKScriptMessage) {
         guard message.name == "qxTelemetry",
               let body = message.body as? [String: Any],
@@ -161,9 +163,8 @@ public final class QuotexBridgeController: NSObject, ObservableObject, WKNavigat
         case "dom_sentiment":
             if let sym = body["symbol"] as? String, !sym.isEmpty,
                let ratio = body["callRatio"] as? Double {
-                let handler = self.onEvents
                 Task {
-                    await handler?([.depthSentimentUpdated(symbol: sym, callRatio: ratio)])
+                    await onEvents([.depthSentimentUpdated(symbol: sym, callRatio: ratio)])
                 }
             }
         default:
@@ -174,11 +175,10 @@ public final class QuotexBridgeController: NSObject, ObservableObject, WKNavigat
     private func dispatchParsedEvents(_ events: [QXPassiveEvent]) async {
         for ev in events {
             if case .activeChartSymbolChanged(let sym) = ev {
-                self.activeSymbol = sym
+                await MainActor.run { self.activeSymbol = sym }
             }
         }
-        let handler = self.onEvents
-        await handler?(events)
+        await onEvents(events)
     }
 
     private static func extractEventHint(_ frame: String) -> String {

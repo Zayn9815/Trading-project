@@ -1,6 +1,11 @@
 import Foundation
 import GRDB
 
+/// Manages the 4 physically isolated GRDB 7 WAL SQLite pools in `Library/Application Support/Database/`:
+/// 1. `market_candles.sqlite` — candles, scan_selection, app_meta (disclosure, protocol config, signing date)
+/// 2. `shadow_signals.sqlite` — account-agnostic shadow signals (NO `is_demo` column), promotions, quarantine
+/// 3. `ledger_real.sqlite` — Real passive fills (`CHECK (is_demo = 0)`), equity, RiskGuard, lockout anchor, execution_telemetry
+/// 4. `ledger_demo.sqlite` — Demo passive fills (`CHECK (is_demo = 1)`), equity, RiskGuard, lockout anchor, execution_telemetry
 public final class DatabaseBootstrap: Sendable {
     public let marketPool: DatabasePool
     public let shadowPool: DatabasePool
@@ -82,6 +87,7 @@ public final class DatabaseBootstrap: Sendable {
     private static func migrateShadowDB(_ pool: DatabasePool) throws {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v1_shadow_schema") { db in
+            // Strictly account-agnostic: NO `is_demo` column exists in shadow_signals.sqlite
             try db.create(table: "shadow_signals", ifNotExists: true) { t in
                 t.column("id", .text).primaryKey()
                 t.column("pooled_key", .text).notNull()
@@ -99,9 +105,9 @@ public final class DatabaseBootstrap: Sendable {
                 t.column("price_lag_1s", .double)
                 t.column("close_price", .double)
                 t.column("payout_decimal", .double).notNull()
-                t.column("outcome", .text)
+                t.column("outcome", .text) // "win", "loss", "tie", or NULL pending
                 t.column("outcome_lag_1s", .text)
-                t.column("intrabar_held_at_close", .integer)
+                t.column("intrabar_held_at_close", .integer) // 1 = held, 0 = repainted
                 t.column("was_quarantined_shadow", .integer).notNull().defaults(to: 0)
                 t.column("created_at", .double).notNull()
             }
@@ -126,6 +132,7 @@ public final class DatabaseBootstrap: Sendable {
     private static func migrateLedgerDB(_ pool: DatabasePool, expectedIsDemo: Int) throws {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v1_ledger_schema") { db in
+            // Enforce physical Demo vs Real isolation at the SQLite CHECK constraint level
             try db.execute(sql: """
                 CREATE TABLE IF NOT EXISTS passive_fills (
                     order_id TEXT PRIMARY KEY NOT NULL,

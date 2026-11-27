@@ -56,10 +56,8 @@ final class ScanSelectionAndTimeframeTests: XCTestCase {
 
         let active3 = await orch.effectiveActivePairs()
         XCTAssertEqual(active3.count, 3)
-        let cap5 = await MainActor.run { ThermalBudgetMonitor.effectivePairCap(userSelectionCount: 5, thermalState: .fair) }
-        let cap2 = await MainActor.run { ThermalBudgetMonitor.effectivePairCap(userSelectionCount: 2, thermalState: .fair) }
-        XCTAssertEqual(cap5, 3)
-        XCTAssertEqual(cap2, 2)
+        XCTAssertEqual(ThermalBudgetMonitor.effectivePairCap(userSelectionCount: 5, thermalState: .fair), 3)
+        XCTAssertEqual(ThermalBudgetMonitor.effectivePairCap(userSelectionCount: 2, thermalState: .fair), 2)
 
         await orch.removeSelectedPair(symbol: "PAIR0_otc")
         let aggSyms = await orch.activeAggregatorSymbols()
@@ -82,20 +80,25 @@ final class ScanSelectionAndTimeframeTests: XCTestCase {
         let fsm = ArmingStateMachine()
         let cand = dummyCandidate(symbol: "EURUSD_otc", timeframe: .m1, armPrice: 1.1000, ewmaSigma: 0.0010)
 
+        // Arm at T-4s
         let s1 = await fsm.evaluatePreCloseArming(candidate: cand, secondsToClose: 4, currentPrice: 1.1000, zScore: 2.0, zConfirmThreshold: 1.65)
         if case .arming = s1 {} else { XCTFail("Expected arming state") }
 
+        // Mid-ARMING pair change -> aborted("pair changed")
         let s2 = await fsm.handlePairChanged(newActiveSymbol: "GBPUSD_otc")
         XCTAssertEqual(s2, .aborted(symbol: "EURUSD_otc", reason: "pair changed"))
 
+        // Re-arm and test mid-ARMING settings change
         _ = await fsm.evaluatePreCloseArming(candidate: cand, secondsToClose: 4, currentPrice: 1.1000, zScore: 2.0, zConfirmThreshold: 1.65)
         let s3 = await fsm.handleSettingsChanged()
         XCTAssertEqual(s3, .aborted(symbol: "EURUSD_otc", reason: "settings changed"))
 
+        // Re-arm and test Late-Tick Slippage Cancel Guard: 0.35 * 0.001 * 1.1000 = 0.000385
         _ = await fsm.evaluatePreCloseArming(candidate: cand, secondsToClose: 4, currentPrice: 1.1000, zScore: 2.0, zConfirmThreshold: 1.65)
         let slipped = await fsm.confirmNextCandle(candidate: cand, currentPrice: 1.1010, nowServerEpoch: 1_700_000_060.15)
         XCTAssertEqual(slipped, .aborted(symbol: "EURUSD_otc", reason: "Missed Entry — Skipped"))
 
+        // Clean confirmation -> CONFIRMED window is immutable to pair/settings changes
         _ = await fsm.evaluatePreCloseArming(candidate: cand, secondsToClose: 4, currentPrice: 1.1000, zScore: 2.0, zConfirmThreshold: 1.65)
         let confirmed = await fsm.confirmNextCandle(candidate: cand, currentPrice: 1.1001, nowServerEpoch: 1_700_000_060.15)
         if case .confirmed = confirmed {} else { XCTFail("Expected confirmed state") }
@@ -118,14 +121,17 @@ final class ScanSelectionAndTimeframeTests: XCTestCase {
             second55Price: nil, lastTickServerTime: openEpoch + 5
         )
 
+        // 1s and 2s spikes must NOT fire
         let r1 = await eval.evaluateTick(symbol: "EURUSD_otc", timeframe: .m5, forming: forming5m, nowServerEpoch: openEpoch + 10, nowMonotonicSec: 10.0, isCutoffLocked: false, proposedDirection: .call)
         let r2 = await eval.evaluateTick(symbol: "EURUSD_otc", timeframe: .m5, forming: forming5m, nowServerEpoch: openEpoch + 11, nowMonotonicSec: 11.0, isCutoffLocked: false, proposedDirection: .call)
         XCTAssertNil(r1)
         XCTAssertNil(r2)
 
+        // 3rd consecutive 1s check fires
         let r3 = await eval.evaluateTick(symbol: "EURUSD_otc", timeframe: .m5, forming: forming5m, nowServerEpoch: openEpoch + 12, nowMonotonicSec: 12.0, isCutoffLocked: false, proposedDirection: .call)
         XCTAssertEqual(r3, .call)
 
+        // Past first 20% window (60s on 5m) must NEVER fire
         for t in 65...70 {
             let late = await eval.evaluateTick(symbol: "EURUSD_otc", timeframe: .m5, forming: forming5m, nowServerEpoch: openEpoch + Double(t), nowMonotonicSec: Double(t), isCutoffLocked: false, proposedDirection: .call)
             XCTAssertNil(late)

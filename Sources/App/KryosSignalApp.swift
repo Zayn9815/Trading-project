@@ -2,6 +2,7 @@ import SwiftUI
 import AVFoundation
 import WebKit
 
+/// Central `@MainActor` DI container & reactive app state coordinator for Kryos Signal.
 @MainActor
 public final class KryosAppState: ObservableObject {
     public let bootstrap: DatabaseBootstrap
@@ -93,22 +94,27 @@ public final class KryosAppState: ObservableObject {
             expiryMismatchWarning: false
         )
 
+        var eventSink: (@Sendable ([QXPassiveEvent]) async -> Void)?
         self.bridgeController = QuotexBridgeController(
             initialHost: "qxbroker.com",
             frameParser: frameParser,
-            configStore: configStore
+            configStore: configStore,
+            onEvents: { events in
+                if let sink = eventSink { await sink(events) }
+            }
         )
-        self.socketActor = QuotexSocketActor(frameParser: frameParser)
+        self.socketActor = QuotexSocketActor(
+            frameParser: frameParser,
+            onEvents: { events in
+                if let sink = eventSink { await sink(events) }
+            }
+        )
 
-        let handler: @Sendable ([QXPassiveEvent]) async -> Void = { [weak self] events in
+        eventSink = { [weak self] events in
             await self?.handlePassiveEvents(events)
         }
-        self.bridgeController.setEventHandler(handler)
 
-        Task {
-            await self.socketActor.setEventHandler(handler)
-            await self.bootstrapAsync()
-        }
+        Task { await self.bootstrapAsync() }
     }
 
     private func bootstrapAsync() async {
@@ -154,6 +160,7 @@ public final class KryosAppState: ObservableObject {
         }
     }
 
+    /// Account-Switch Protocol: pauses alerts 2s, swaps LedgerStore + SessionRiskGuard atomically, switches HUD chrome.
     public func switchAccountMode(toDemo: Bool) {
         guard toDemo != isDemoMode else { return }
         isAlertPausedForAccountSwitch = true
@@ -384,6 +391,7 @@ public final class KryosAppState: ObservableObject {
     }
 }
 
+/// Hidden 1x1 host view anchoring `AVSampleBufferDisplayLayer` in the window hierarchy for app-lifetime PiP.
 public struct HiddenPiPLayerHost: UIViewRepresentable {
     public let displayLayer: AVSampleBufferDisplayLayer
 

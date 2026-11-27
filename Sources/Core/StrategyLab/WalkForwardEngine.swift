@@ -1,6 +1,11 @@
 import Foundation
 import GRDB
 
+/// Purged & Embargoed Cross-Symbol Walk-Forward Strategy Lab Engine.
+/// - Uses lock-free GRDB snapshots (`makeSnapshotPool()`) so live ingestion never blocks.
+/// - Enforces hard Insufficient Data gate (`< 200` pooled OOS trades OR missing `hasIntrabarCheckpoints` for `CURRENT_CANDLE`).
+/// - Grades strictly on `effectiveExpiryHorizon` resolved against `verifiedExpirySlots`.
+/// - Evaluates Tap-Lag x Payout Stress Matrix and Politis-Romano Stationary Block Bootstrap.
 public actor WalkForwardEngine {
     public static let minPooledOOSTrades = 200
     public static let skippedReplayGates: [String] = [
@@ -44,6 +49,7 @@ public actor WalkForwardEngine {
         )
     }
 
+    /// Pure deterministic replay entry point (also directly testable with synthetic datasets).
     public func evaluateLoadedCandles(
         candlesBySymbol: [String: [ClosedCandle]],
         config: WalkForwardConfig,
@@ -170,6 +176,7 @@ public actor WalkForwardEngine {
             )
         }
 
+        // Compute Tap-Lag EV stress matrix
         var evByTapLag: [Double: Double] = [:]
         for lag in config.tapLagSeconds {
             var evSum = 0.0
@@ -182,6 +189,7 @@ public actor WalkForwardEngine {
             evByTapLag[lag] = evSum / Double(allOOSTrades.count)
         }
 
+        // Compute Payout Tier stress matrix at 1.0s lag
         var evByPayoutTier: [Double: Double] = [:]
         var winsAt1s = 0
         var tradeReturnsAt1s: [Double] = []
@@ -191,6 +199,7 @@ public actor WalkForwardEngine {
             let entry = t.entryPricesByLag[1.0] ?? t.entryPricesByLag[0.0] ?? 0.0
             let won = (t.direction == .call) ? (t.exitPrice > entry) : (t.exitPrice < entry)
             if won { winsAt1s += 1 }
+            // Fixed 2% stake return per trade for Stationary Block Bootstrap
             tradeReturnsAt1s.append(won ? (0.02 * t.payoutDecimal) : -0.02)
         }
         let oosWinRate = Double(winsAt1s) / Double(allOOSTrades.count)
@@ -200,6 +209,7 @@ public actor WalkForwardEngine {
             evByPayoutTier[tier] = oosWinRate * tier - (1.0 - oosWinRate)
         }
 
+        // Fold stability
         let groupedFolds = Dictionary(grouping: allOOSTrades, by: \.fold)
         var positiveFolds = 0
         for (_, foldTrades) in groupedFolds {
@@ -212,6 +222,7 @@ public actor WalkForwardEngine {
         }
         let positiveFoldRatio = groupedFolds.isEmpty ? 0.0 : Double(positiveFolds) / Double(groupedFolds.count)
 
+        // Thermal-aware Stationary Block Bootstrap (2,500 on .fair, 10,000 on .nominal)
         let effectivePaths = (thermalTier == .fair) ? min(config.bootstrapPaths, 2_500) : config.bootstrapPaths
         let bootstrap = BlockBootstrapSimulator.simulate(
             tradeReturns: tradeReturnsAt1s,
@@ -220,6 +231,7 @@ public actor WalkForwardEngine {
             meanBlockLength: config.meanBlockLength
         )
 
+        // Promotion gate check
         let requiredEV: Double
         let benchmarkEV: Double
         if effectiveHorizon == .s60 {

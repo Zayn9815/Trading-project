@@ -1,5 +1,11 @@
 import Foundation
 
+/// Arming State Machine & Late-Tick Slippage Cancel Guard:
+/// - `NEXT_CANDLE`: `scanning -> arming` (captures `armReferencePrice`) `-> confirmed` (`candleClose + 150ms`)
+///   or `aborted(symbol, reason: "Missed Entry — Skipped")` if `abs(currentPrice - armPrice) > 0.35 * sigma_ewma * armPrice`.
+/// - Mid-ARMING pair change -> `aborted(symbol, reason: "pair changed")`.
+/// - Mid-ARMING settings change -> `aborted(symbol, reason: "settings changed")`.
+/// - Active `CONFIRMED` execution window is strictly immutable until expiry.
 public actor ArmingStateMachine {
     private var state: ArmingState = .scanning
     private var armingCapturedPrice: Double?
@@ -16,6 +22,9 @@ public actor ArmingStateMachine {
         armingCapturedPrice = nil
     }
 
+    /// Evaluates whether a `NEXT_CANDLE` candidate can enter `ARMING` before candle close.
+    /// - 1m: at `T-5s` with `z >= zConfirm` or `T-3s` with `z >= zConfirm + 0.10`; suppresses unarmed final-2s spikes.
+    /// - 5m/30m/1h: at `T-10s`.
     public func evaluatePreCloseArming(
         candidate: SignalCandidate,
         secondsToClose: Int,
@@ -29,6 +38,7 @@ public actor ArmingStateMachine {
         switch tf {
         case .m1:
             if secondsToClose <= 2 {
+                // Suppress unarmed final-2s spikes
                 if case .arming(let existing, _) = state, existing.bucket.symbol == candidate.bucket.symbol {
                     state = .arming(candidate: existing, secondsToClose: max(0, secondsToClose))
                 }
@@ -49,6 +59,7 @@ public actor ArmingStateMachine {
         return state
     }
 
+    /// Confirms a `NEXT_CANDLE` signal at `candleClose + 150ms`, enforcing the Late-Tick Slippage Cancel Guard.
     public func confirmNextCandle(
         candidate: SignalCandidate,
         currentPrice: Double,
@@ -72,6 +83,7 @@ public actor ArmingStateMachine {
         return state
     }
 
+    /// Confirms an experimental `CURRENT_CANDLE` signal directly (skips arming; debounce already enforced in `IntrabarEvaluator`).
     public func confirmCurrentCandle(
         candidate: SignalCandidate,
         nowServerEpoch: TimeInterval
@@ -94,6 +106,7 @@ public actor ArmingStateMachine {
                 state = .aborted(symbol: candidate.bucket.symbol, reason: "pair changed")
             }
         case .confirmed:
+            // Active CONFIRMED window is immutable
             break
         default:
             break
@@ -107,6 +120,7 @@ public actor ArmingStateMachine {
             armingCapturedPrice = nil
             state = .aborted(symbol: candidate.bucket.symbol, reason: "settings changed")
         case .confirmed:
+            // Active CONFIRMED window is immutable
             break
         default:
             break

@@ -1,5 +1,10 @@
 import Foundation
 
+/// Exposure & Correlation Guard:
+/// - Focus Mode: Currency-factor conflict check strictly against passively observed open Quotex trades.
+/// - Watchlist Mode: Full 9-currency factor decomposition (`USD, EUR, GBP, JPY, CHF, CAD, AUD, NZD, XAU`)
+///   + rolling 60-bar `vDSP` log-return Pearson correlation clustering whenever `sign_i * sign_j * rho_ij >= +0.65`.
+/// - Ranks by `rankScore = netEV * (1 - 0.50 * (toxicScore / 100.0)) * regime.regimeWeight`.
 public struct ExposureCorrelationGuard: ExposureGuarding {
     public static let trackedCurrencies: Set<String> = [
         "USD", "EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "NZD", "XAU"
@@ -15,11 +20,13 @@ public struct ExposureCorrelationGuard: ExposureGuarding {
         signalTimeframe: Timeframe,
         minRequiredEV: Double
     ) -> [SignalCandidate] {
+        // 1. Hard-veto failing candidates
         let eligible = candidates.filter { c in
             guard !c.regime.isPinRiskBlocked else { return false }
             guard c.regime.chop14 <= 61.8 else { return false }
             guard c.expectedValue >= minRequiredEV else { return false }
             if c.bucket.marketKind == .otc && c.toxicScore >= 65.0 { return false }
+            // Check currency-factor conflict against passively observed open Quotex trades
             guard !hasFactorConflict(candidateSymbol: c.bucket.symbol, candidateDirection: c.direction, openTrades: activeOpenTrades) else {
                 return false
             }
@@ -28,6 +35,7 @@ public struct ExposureCorrelationGuard: ExposureGuarding {
 
         guard !eligible.isEmpty else { return [] }
 
+        // Sort descending by rankScore
         let ranked = eligible.sorted { lhs, rhs in
             if lhs.rankScore == rhs.rankScore {
                 return lhs.expectedValue > rhs.expectedValue
@@ -36,9 +44,11 @@ public struct ExposureCorrelationGuard: ExposureGuarding {
         }
 
         if scanMode == .focus || signalTimeframe == .m1 {
+            // Focus Mode and 1m pick a single global winner
             return [ranked[0]]
         }
 
+        // Watchlist Mode (5m/30m/1h): greedy cluster deduplication using 9-currency factors & 60-bar vDSP correlation
         var winners: [SignalCandidate] = []
         for cand in ranked {
             var conflicts = false

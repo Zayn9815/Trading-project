@@ -24,6 +24,7 @@ final class QuantMathTests: XCTestCase {
     }
 
     func testVariogramHurstAndLoMacKinlayDifferentiateTrendFromMeanReversion() {
+        // Strong persistent trend
         var trendCloses: [Double] = []
         var p = 1.1000
         for i in 0..<220 {
@@ -37,6 +38,7 @@ final class QuantMathTests: XCTestCase {
         XCTAssertGreaterThan(vrTrend, 1.0)
         XCTAssertGreaterThan(zTrend, 1.5)
 
+        // Strong mean-reverting oscillation
         var mrCloses: [Double] = []
         for i in 0..<220 {
             let osc = (i % 2 == 0) ? 0.0025 : -0.0025
@@ -62,6 +64,7 @@ final class QuantMathTests: XCTestCase {
     }
 
     func testPinRiskKillSwitchDojiClusterAndLowVol() {
+        // >= 3 of last 4 closed bars are doji -> Pin-Risk blocked
         var candles = makeCandles(closes: (0..<140).map { 1.1000 + 0.001 * sin(Double($0) * 0.4) }, spread: 0.0010)
         for i in (candles.count - 4)..<candles.count {
             let c = candles[i]
@@ -76,6 +79,7 @@ final class QuantMathTests: XCTestCase {
     }
 
     func testKalmanAndOUHalfLifeAR1Bounds() {
+        // Synthetic AR(1) mean-reverting deviations with phi = 0.7 -> gamma = -0.3 -> halfLife ~ 1.94 bars
         var dev = ContiguousArray<Double>()
         var y = 0.01
         for i in 0..<80 {
@@ -93,6 +97,9 @@ final class QuantMathTests: XCTestCase {
         }
     }
 
+    /// Prefix-Invariance Anti-Lookahead Test:
+    /// Running the complete indicator, EWMA, Kalman, OU, and Regime pipeline on `candles[0...t]`
+    /// MUST yield bit-identical outputs to index `t` of `candles[0...T]` for all tested `t < T`.
     func testPrefixInvarianceAntiLookahead() {
         var closes: [Double] = []
         var price = 1.1200
@@ -119,6 +126,7 @@ final class QuantMathTests: XCTestCase {
             XCTAssertEqual(prefATR14[t].bitPattern, fullATR14[t].bitPattern, "ATR(14) lookahead detected at t=\(t)")
             XCTAssertEqual(prefRSI14[t].bitPattern, fullRSI14[t].bitPattern, "RSI(14) lookahead detected at t=\(t)")
 
+            // Mutating future bars [t+1...T] must not alter RegimeSnapshot at index t
             var mutatedFuture = full
             for j in (t + 1)..<mutatedFuture.count {
                 let c = mutatedFuture[j]

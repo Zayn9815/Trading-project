@@ -5,6 +5,10 @@ import CoreMedia
 import CoreVideo
 import UIKit
 
+/// App-lifetime `@MainActor` Picture-in-Picture HUD coordinator.
+/// - Holds `AVSampleBufferDisplayLayer`, `AVPictureInPictureController`, and `ContentSource` strongly for app lifetime.
+/// - Uses 480x270 IOSurface-backed `CVPixelBufferPool` with `kCMSampleAttachmentKey_DisplayImmediately`.
+/// - 0 Hz idle (+20s heartbeat) / 1 Hz countdown; halts cleanly on thermal `.critical`.
 @MainActor
 public final class PiPHUDCoordinator: NSObject, ObservableObject, PiPHUDCoordinating, AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate {
     @Published public private(set) var isPiPActive: Bool = false
@@ -55,6 +59,7 @@ public final class PiPHUDCoordinator: NSObject, ObservableObject, PiPHUDCoordina
         let controller = AVPictureInPictureController(contentSource: source)
         controller.delegate = self
         controller.canStartPictureInPictureAutomaticallyFromInline = true
+        // Guarded KVC for minimal controls style
         if controller.responds(to: NSSelectorFromString("setControlsStyle:")) {
             controller.setValue(1, forKey: "controlsStyle")
         }
@@ -164,6 +169,7 @@ public final class PiPHUDCoordinator: NSObject, ObservableObject, PiPHUDCoordina
         displayLayer.enqueue(sb)
     }
 
+    // MARK: - AVPictureInPictureControllerDelegate
     nonisolated public func pictureInPictureControllerDidStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         Task { @MainActor in self.isPiPActive = true }
     }
@@ -172,6 +178,7 @@ public final class PiPHUDCoordinator: NSObject, ObservableObject, PiPHUDCoordina
         Task { @MainActor in self.isPiPActive = false }
     }
 
+    // MARK: - AVPictureInPictureSampleBufferPlaybackDelegate
     nonisolated public func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, setPlaying playing: Bool) {}
 
     nonisolated public func pictureInPictureControllerTimeRangeForPlayback(_ pictureInPictureController: AVPictureInPictureController) -> CMTimeRange {

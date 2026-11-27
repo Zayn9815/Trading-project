@@ -1,5 +1,8 @@
 import Foundation
 
+/// Opt-in market-data-only background/Watchlist relay socket.
+/// - Remains strictly `.idle` in Focus Mode and whenever experimental outbound flags are disabled.
+/// - Strictly NON-TRADING: only permits `instruments/update` and `history/load` read-only market-data frames.
 public actor QuotexSocketActor {
     public enum ConnectionState: String, Sendable, Equatable {
         case idle
@@ -14,18 +17,14 @@ public actor QuotexSocketActor {
     private var receiveTask: Task<Void, Never>?
     private var outboundFramesSentCount: Int = 0
     private let frameParser: QuotexFrameParser
-    private var onEvents: (@Sendable ([QXPassiveEvent]) async -> Void)?
+    private let onEvents: @Sendable ([QXPassiveEvent]) async -> Void
 
     public init(
         frameParser: QuotexFrameParser,
-        onEvents: (@Sendable ([QXPassiveEvent]) async -> Void)? = nil
+        onEvents: @escaping @Sendable ([QXPassiveEvent]) async -> Void
     ) {
         self.frameParser = frameParser
         self.onEvents = onEvents
-    }
-
-    public func setEventHandler(_ handler: @escaping @Sendable ([QXPassiveEvent]) async -> Void) {
-        self.onEvents = handler
     }
 
     public func currentState() -> ConnectionState {
@@ -46,6 +45,7 @@ public actor QuotexSocketActor {
         state = .idle
     }
 
+    /// Connects ONLY when scanMode is `.watchlist` or background relay is explicitly opted in.
     public func connectIfPermitted(
         scanMode: ScanMode,
         config: ProtocolConfig,
@@ -80,6 +80,7 @@ public actor QuotexSocketActor {
         }
     }
 
+    /// Subscribes to additional Watchlist pairs with 100ms staggering (strictly opt-in market data).
     public func subscribeMarketDataPairs(
         symbols: [String],
         scanMode: ScanMode,
@@ -95,6 +96,7 @@ public actor QuotexSocketActor {
         }
     }
 
+    /// Issues a read-only `history/load` request for warm-start pagination.
     public func requestHistoryChunk(
         symbol: String,
         period: Int,
@@ -112,6 +114,7 @@ public actor QuotexSocketActor {
     }
 
     private func sendMarketDataFrame(_ text: String) async {
+        // Hard firewall: reject any frame mentioning order/open/buy/sell/stake/deal
         let lower = text.lowercased()
         let forbidden = ["orders/open", "order/open", "trade/open", "deal/open", "\"amount\"", "\"stake\""]
         for token in forbidden where lower.contains(token) {
@@ -130,10 +133,10 @@ public actor QuotexSocketActor {
                 switch message {
                 case .string(let text):
                     let events = await frameParser.parseTextFrame(text, monotonicArrivalSec: monotonic, tickSource: .relay)
-                    if !events.isEmpty { await onEvents?(events) }
+                    if !events.isEmpty { await onEvents(events) }
                 case .data(let data):
                     let events = await frameParser.parseBinaryFrame(data, monotonicArrivalSec: monotonic, tickSource: .relay)
-                    if !events.isEmpty { await onEvents?(events) }
+                    if !events.isEmpty { await onEvents(events) }
                 @unknown default:
                     break
                 }

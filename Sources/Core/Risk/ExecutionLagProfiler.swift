@@ -16,6 +16,10 @@ public struct ReflexFatigueStatus: Sendable, Equatable {
     public let advisoryBanner: String?
 }
 
+/// v1.4 Personal Execution Reflex & Tap-Lag Fingerprinter.
+/// Measures personal tap lag (`order.openTime - signal.confirmedServerTime`) and slippage on passive fills
+/// arriving within 15s of a CONFIRMED signal, feeds real median lag to Strategy Lab, and triggers
+/// a subtle Reflex Drift advisory when rolling 5-trade lag exceeds `sessionBaseline + 400 ms`.
 public actor ExecutionLagProfiler {
     private struct RecentConfirmed {
         let symbol: String
@@ -47,6 +51,7 @@ public actor ExecutionLagProfiler {
         }
     }
 
+    /// Matches an incoming passive `orders/opened` event within 15s of a CONFIRMED signal.
     public func recordPassiveOrderOpened(
         orderID: String,
         symbol: String,
@@ -74,6 +79,7 @@ public actor ExecutionLagProfiler {
         )
         samples.append(sample)
 
+        // Establish session baseline from first 5 trades (or median of initial samples)
         if sessionBaselineLagMs == nil && samples.count >= 3 {
             let initLags = samples.prefix(5).map(\.personalTapLagMs).sorted()
             sessionBaselineLagMs = initLags[initLags.count / 2]

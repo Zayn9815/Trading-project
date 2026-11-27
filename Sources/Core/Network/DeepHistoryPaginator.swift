@@ -1,5 +1,7 @@
 import Foundation
 
+/// Lazy per-selected-pair history warm-start paginator (target: 220 closed bars per enabled timeframe).
+/// Prioritizes passive sniffer-captured `history/load` frames; uses at most 2 concurrent fallback workers.
 public actor DeepHistoryPaginator {
     public static let targetClosedBars = 220
     private let maxConcurrentWorkers = 2
@@ -8,6 +10,7 @@ public actor DeepHistoryPaginator {
 
     public init() {}
 
+    /// Filters a passively captured `history/load` chunk to strictly closed bars (`openTime + period <= serverNow`).
     public func filterClosedBars(
         _ bars: [ClosedCandle],
         timeframe: Timeframe,
@@ -32,6 +35,7 @@ public actor DeepHistoryPaginator {
             .sorted { $0.openTime < $1.openTime }
     }
 
+    /// Computes the optimal Quotex `offset` and backward step for a given timeframe.
     public static func paginationSpec(for timeframe: Timeframe) -> (offsetSeconds: Int, fallbackOffsetSeconds: Int, stepBackSeconds: Int) {
         switch timeframe {
         case .m1:
@@ -45,10 +49,12 @@ public actor DeepHistoryPaginator {
         }
     }
 
+    /// Generates a deterministic 12-digit centisecond index for `history/load` requests.
     public static func centisecondIndex(now: Date = Date()) -> Int64 {
         Int64(now.timeIntervalSince1970 * 100.0)
     }
 
+    /// Resamples verified closed M1 bars into a higher timeframe (`5m`, `30m`, `1h`) when broker history fallback is needed.
     public static func resampleFromM1(_ m1Bars: [ClosedCandle], to targetTimeframe: Timeframe) -> [ClosedCandle] {
         guard targetTimeframe != .m1, !m1Bars.isEmpty else { return m1Bars }
         let bucketSec = Double(targetTimeframe.rawValue)
@@ -79,6 +85,7 @@ public actor DeepHistoryPaginator {
         return output
     }
 
+    /// Requests missing history chunks only if GRDB holds < 220 bars and outbound market-data frames are permitted.
     public func triggerFallbackIfNeeded(
         symbol: String,
         timeframe: Timeframe,

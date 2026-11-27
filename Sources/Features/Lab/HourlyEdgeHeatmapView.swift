@@ -9,12 +9,15 @@ public enum HeatmapMetric: String, CaseIterable, Identifiable {
 }
 
 public struct HourlyEdgeCell: Sendable, Equatable {
-    public let weekday: Int
-    public let utcHour: Int
-    public let value: Double
+    public let weekday: Int // 0 = Sun ... 6 = Sat
+    public let utcHour: Int // 0...23
+    public let value: Double // normalized 0...1 (higher = better edge)
     public let sampleCount: Int
 }
 
+/// v1.4 24x7 UTC "Golden Hours vs. Kill Zones" Sapphire Heatmap.
+/// Pure native SwiftUI `Canvas` (zero idle animations, zero third-party libraries).
+/// Highlights top 3 Golden Hours (icy-mint outline) and worst 3 Kill Zones (frosted crimson).
 public struct HourlyEdgeHeatmapView: View {
     public let cells: [HourlyEdgeCell]
     @Binding public var metric: HeatmapMetric

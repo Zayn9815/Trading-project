@@ -1,6 +1,8 @@
 import Foundation
 import UserNotifications
 
+/// 7-day SideStore / LiveContainer signing-expiry countdown & Day 5 / Day 6 local notifications.
+/// Persists last refresh timestamp inside `market_candles.sqlite` (`app_meta`).
 public actor SigningReminderScheduler {
     private static let metaKey = "signing_last_refreshed_epoch"
     private let marketStore: MarketDataStore

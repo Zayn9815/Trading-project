@@ -1,5 +1,8 @@
 import SwiftUI
 
+/// Mandatory First-Run Disclosure View persisted in `market_candles.sqlite` (`app_meta`).
+/// Blocks app entry until accepted, covering Quotex ToS/regional risk, experimental intrabar repainting,
+/// and LiveContainer inter-guest security & notification/file-picker setup.
 public struct FirstRunDisclosureView: View {
     public let onAccept: () -> Void
     @State private var checkedToS = false

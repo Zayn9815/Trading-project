@@ -21,6 +21,8 @@ public struct AggregationResult: Sendable {
     public let formingByTimeframe: [Timeframe: FormingCandle]
 }
 
+/// Per-selected-pair actor that aggregates ticks strictly into `enabledTimeframes`.
+/// Disabled timeframes perform ZERO aggregation, checkpointing, or buffer work.
 public actor CandleAggregator {
     public let symbol: String
     private var enabledTimeframes: Set<Timeframe>
@@ -104,6 +106,7 @@ public actor CandleAggregator {
 
             if var current = forming[tf] {
                 if bucketStart > current.openTime {
+                    // Close previous candle
                     let closed = ClosedCandle(
                         symbol: symbol,
                         timeframe: tf,
@@ -128,6 +131,7 @@ public actor CandleAggregator {
                     }
                     closedBuffers[tf] = buf
 
+                    // Start new candle
                     var next = FormingCandle(
                         symbol: symbol,
                         timeframe: tf,

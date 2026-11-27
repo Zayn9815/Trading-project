@@ -15,6 +15,7 @@ final class ProtocolAndStorageTests: XCTestCase {
         let pending = await parser.pendingBinaryCount()
         XCTAssertEqual(pending, 2)
 
+        // First binary payload binds to quotes/stream (with leading 0x04 marker)
         var bin1 = Data([0x04])
         bin1.append("[[\"EURUSD_otc\",1700000100.5,1.08425]]".data(using: .utf8)!)
         let ev1 = await parser.parseBinaryFrame(bin1, monotonicArrivalSec: 1.2)
@@ -25,6 +26,7 @@ final class ProtocolAndStorageTests: XCTestCase {
             XCTFail("Expected tick from first FIFO binary frame")
         }
 
+        // Second binary payload binds to depth
         let bin2 = "{\"asset\":\"EURUSD_otc\",\"callRatio\":0.78}".data(using: .utf8)!
         let ev2 = await parser.parseBinaryFrame(bin2, monotonicArrivalSec: 1.3)
         if case .depthSentimentUpdated(let sym, let ratio) = ev2.first {
@@ -56,6 +58,7 @@ final class ProtocolAndStorageTests: XCTestCase {
     }
 
     func testOTCCrowdTrapVetoPayoutCompressionAndRoundNumberPinning() async {
+        // > 70% crowd sentiment vetoes CALL, allows PUT
         let crowd = OTCCrowdTrapShield.evaluate(
             symbol: "EURUSD_otc",
             payoutDecimal: 0.85,
@@ -71,6 +74,7 @@ final class ProtocolAndStorageTests: XCTestCase {
         XCTAssertTrue(crowd.blocks(direction: .put, hasConfirmedSweepReclaimWick: false))
         XCTAssertFalse(crowd.blocks(direction: .put, hasConfirmedSweepReclaimWick: true))
 
+        // >= 5 percentage-point payout compression within 10m floors ToxicScore at 75
         let radar = OTCToxicPairRadar()
         await radar.recordPayout(symbol: "EURUSD_otc", turboPayoutPct: 89.0, timestamp: 1000.0)
         let reading = await radar.evaluate(
@@ -90,12 +94,14 @@ final class ProtocolAndStorageTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kryos_db_\(UUID().uuidString)", isDirectory: true)
         let db = try DatabaseBootstrap(baseDirectory: dir)
 
+        // Attempting to insert is_demo = 1 into ledger_real.sqlite MUST fail SQLite CHECK (is_demo = 0)
         XCTAssertThrowsError(try db.realLedgerPool.write { conn in
             try conn.execute(
                 sql: "INSERT INTO passive_fills (order_id, is_demo, symbol, direction, stake, open_time, expiry_time) VALUES ('bad1', 1, 'EURUSD', 'call', 10, 100, 160)"
             )
         })
 
+        // Attempting to insert is_demo = 0 into ledger_demo.sqlite MUST fail SQLite CHECK (is_demo = 1)
         XCTAssertThrowsError(try db.demoLedgerPool.write { conn in
             try conn.execute(
                 sql: "INSERT INTO passive_fills (order_id, is_demo, symbol, direction, stake, open_time, expiry_time) VALUES ('bad2', 0, 'EURUSD', 'call', 10, 100, 160)"

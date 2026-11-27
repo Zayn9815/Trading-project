@@ -1,5 +1,6 @@
 import Foundation
 
+/// Deterministic seeded `Xoshiro256StarStar` PRNG for reproducible Stationary Block Bootstrap runs.
 public struct Xoshiro256StarStar: Sendable {
     private var state: (UInt64, UInt64, UInt64, UInt64)
 
@@ -44,6 +45,7 @@ public struct BootstrapRiskSummary: Sendable, Equatable {
     public let probabilityDD20Pct: Double
 }
 
+/// Politis-Romano Stationary Block Bootstrap simulator (10,000 paths x 250 trades, geometric block length L = 6...10).
 public enum BlockBootstrapSimulator {
     public static func simulate(
         tradeReturns: [Double],

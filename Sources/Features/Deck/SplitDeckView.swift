@@ -11,6 +11,11 @@ private struct PersistentWebViewRepresentable: UIViewRepresentable {
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 }
 
+/// Primary Execution Surface (1m/5m Split-Deck):
+/// - Root wrapped in `GeometryReader` with `.ignoresSafeArea(.keyboard, edges: .bottom)` attached directly.
+/// - v1.4 Static 2px Luminous Top-Edge Peripheral Bezel (zero animation loops).
+/// - Top Pinned Arctic Glass HUD Bar (76–88 pt fixed height) leaving 82–88% viewport height unobstructed for Quotex.
+/// - Tap center cluster for 11-field Signal Diagnostic Popover.
 public struct SplitDeckView: View {
     @EnvironmentObject private var appState: KryosAppState
     @EnvironmentObject private var thermalMonitor: ThermalBudgetMonitor
@@ -66,15 +71,18 @@ public struct SplitDeckView: View {
     public var body: some View {
         GeometryReader { _ in
             VStack(spacing: 0) {
+                // v1.4 Peripheral Eyes-On-Chart Static 2px Luminous Top-Edge Bezel
                 Rectangle()
                     .fill(peripheralBezelColor)
                     .frame(height: 2)
 
+                // Top Pinned Arctic Glass HUD Bar (82 pt fixed height)
                 hudBar
                     .frame(height: 82)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
 
+                // Persistent crimson warning strip ONLY when health degraded or expiry mismatch
                 if let warning = activeWarningBanner {
                     Button(action: openProtocolInspector) {
                         HStack(spacing: 6) {
@@ -96,6 +104,7 @@ public struct SplitDeckView: View {
                     .buttonStyle(.plain)
                 }
 
+                // v1.4 Subtle Amber Reflex Fatigue Advisory (non-blocking)
                 if let drift = appState.hudModel.reflexDriftAdvisory {
                     HStack(spacing: 6) {
                         Image(systemName: "gauge.with.dots.needle.67percent")
@@ -111,6 +120,7 @@ public struct SplitDeckView: View {
                     .background(ArcticGlassTheme.armingAmber.opacity(0.92))
                 }
 
+                // Persistent Quotex WKWebView (unobstructed 82-88% viewport)
                 PersistentWebViewRepresentable(webView: bridgeController.webView)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -139,6 +149,7 @@ public struct SplitDeckView: View {
 
     private var hudBar: some View {
         HStack(spacing: 10) {
+            // Left Cluster: ScoreRingGaugeView + "Now scanning" + DEMO/REAL badge
             HStack(spacing: 8) {
                 ScoreRingGaugeView(
                     score: appState.latestCandidate?.setupQualityScore ?? 0,
@@ -152,7 +163,7 @@ public struct SplitDeckView: View {
                             .font(.system(size: 9.5, weight: .heavy))
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1.5)
-                            .foregroundStyle(ArcticGlassTheme.canvasTop)
+                            .foregroundStyle(appState.isDemoMode ? ArcticGlassTheme.canvasTop : ArcticGlassTheme.canvasTop)
                             .background(Capsule().fill(appState.isDemoMode ? ArcticGlassTheme.armingAmber : ArcticGlassTheme.callMint))
 
                         if appState.hudModel.activeTickSource == .derivReference {
@@ -171,6 +182,7 @@ public struct SplitDeckView: View {
 
             Spacer(minLength: 4)
 
+            // Center Cluster: Primary State Capsule (tap for 11-field Diagnostic Popover)
             Button {
                 showDiagnosticPopover = true
             } label: {
@@ -226,6 +238,7 @@ public struct SplitDeckView: View {
 
             Spacer(minLength: 4)
 
+            // Right Cluster: Quick-Switch (Watchlist) + PiP Toggle + Settings gear
             HStack(spacing: 8) {
                 if appState.scanMode == .watchlist,
                    let cand = appState.latestCandidate,

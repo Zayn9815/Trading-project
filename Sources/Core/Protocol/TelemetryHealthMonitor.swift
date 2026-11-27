@@ -1,5 +1,8 @@
 import Foundation
 
+/// Fail-closed telemetry health monitor.
+/// - Disables all signals if `instruments/list` fails structural validation or times out > 60s after auth.
+/// - Switches to `.riskGuardBlind` if Real-mode `orders/opened` or `orders/close` telemetry fails.
 public actor TelemetryHealthMonitor: TelemetryHealthMonitoring {
     private var state: TelemetryHealthState = .healthy
     private var authenticatedAtMonotonicSec: Double?

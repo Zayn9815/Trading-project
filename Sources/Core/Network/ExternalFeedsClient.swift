@@ -13,6 +13,11 @@ public struct ReferenceQuote: Sendable, Equatable {
     public let monotonicArrivalSec: Double
 }
 
+/// External reference feeds client:
+/// - Deriv Public WS (`frxEURUSD`, `frxXAUUSD`, etc.) for non-streamed Live Watchlist pairs & anomaly guard (never OTC)
+/// - Optional OANDA v20 Practice stream
+/// - Binance Public Crypto streams (`btcusdt@bookTicker`, NEVER PAXG/XAUT)
+/// - ForexFactory weekly JSON cached 1h in `Library/Caches/` for +/-15 min High-Impact news blackout
 public actor ExternalFeedsClient {
     private var referenceQuotes: [String: ReferenceQuote] = [:]
     private var cachedNews: [NewsBlackoutEvent] = []
@@ -28,6 +33,7 @@ public actor ExternalFeedsClient {
         self.session = session
     }
 
+    // MARK: - Symbol Mapping
     public static func derivSymbol(for quotexSymbol: String) -> String? {
         let lower = quotexSymbol.lowercased()
         if lower.contains("otc") { return nil }
@@ -51,11 +57,14 @@ public actor ExternalFeedsClient {
         return nil
     }
 
+    // MARK: - Reference Quote & Anomaly Check
     public func updateReferenceQuote(symbol: String, midPrice: Double, monotonicSec: Double = ServerClockSync.currentMonotonicSeconds()) {
         guard midPrice.isFinite, midPrice > 0 else { return }
         referenceQuotes[symbol] = ReferenceQuote(symbol: symbol, midPrice: midPrice, monotonicArrivalSec: monotonicSec)
     }
 
+    /// Returns `true` if the Quotex Live price agrees with the external reference mid-price
+    /// within `1.5 * atr1m` and the reference quote is fresher than `3.0s`.
     public func isLivePriceWithinReferenceGuard(
         symbol: String,
         quotexPrice: Double,
@@ -63,6 +72,7 @@ public actor ExternalFeedsClient {
         nowMonotonicSec: Double = ServerClockSync.currentMonotonicSeconds()
     ) -> Bool {
         guard let ref = referenceQuotes[symbol] else {
+            // If no external reference feed is active for this pair, do not falsely block
             return true
         }
         if (nowMonotonicSec - ref.monotonicArrivalSec) > 3.0 {
@@ -72,6 +82,7 @@ public actor ExternalFeedsClient {
         return abs(quotexPrice - ref.midPrice) <= maxDeviation
     }
 
+    // MARK: - Deriv Public WS
     public func subscribeDerivTick(for quotexSymbol: String, onTick: @escaping @Sendable (TickEvent) async -> Void) async {
         guard let derivSym = Self.derivSymbol(for: quotexSymbol) else { return }
         guard !subscribedDerivSymbols.contains(derivSym) else { return }
@@ -135,6 +146,7 @@ public actor ExternalFeedsClient {
         }
     }
 
+    // MARK: - ForexFactory Weekly News Blackout (+/- 15 min High-Impact)
     public func refreshForexFactoryNewsIfNeeded(nowEpoch: TimeInterval = Date().timeIntervalSince1970) async {
         if (nowEpoch - lastNewsFetchTime) < 3600.0 && !cachedNews.isEmpty {
             return

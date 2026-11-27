@@ -1,5 +1,7 @@
 import SwiftUI
 
+/// Static-stroke circular gauge for Setup Quality (0–100) and OTC Toxic Radar (0–100).
+/// Zero idle animations, monospaced tabular integer center readout.
 public struct ScoreRingGaugeView: View {
     public enum Mode {
         case quality

@@ -19,6 +19,9 @@ public struct DisciplineTaxReport: Sendable, Equatable {
     }
 }
 
+/// v1.4 Ghost Mirror "Discipline Tax" Auditor.
+/// Read-only cross-pool join in Swift (never merges or mutates `shadow_signals.sqlite`):
+/// classifies every settled passive fill as System-Followed vs. Off-Signal FOMO, plus Hesitation Misses.
 public struct DisciplineAuditor: Sendable {
     public init() {}
 
@@ -59,10 +62,12 @@ public struct DisciplineAuditor: Sendable {
             }
         }
 
+        // Hesitation Miss: CONFIRMED winning signal with no matching passive fill
         let hesitationMisses = shadowSignals.filter { sig in
             sig.outcome == "win" && !matchedSignalIDs.contains(sig.id)
         }.count
 
+        // Net Discipline Tax: money lost (or foregone) from off-signal FOMO trades
         let disciplineTax = fomoPnL < 0 ? abs(fomoPnL) : 0.0
 
         return DisciplineTaxReport(

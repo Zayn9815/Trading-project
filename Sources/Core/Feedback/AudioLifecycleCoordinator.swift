@@ -1,6 +1,11 @@
 import Foundation
 import AVFoundation
 
+/// Serialized 4-observer `AVAudioSession` / `AVAudioEngine` lifecycle coordinator.
+/// - Deactivates audio session & stops engine in foreground Split-Deck to save battery.
+/// - Activates `.playback` + `.moviePlayback` ONLY when arming PiP or playing opt-in earcons.
+/// - Handles Interruption (2 retries @ 600ms), ConfigurationChange, RouteChange (CarPlay/headphone mute),
+///   and `mediaServicesWereResetNotification`.
 @MainActor
 public final class AudioLifecycleCoordinator: ObservableObject {
     @Published public private(set) var isSessionActive: Bool = false

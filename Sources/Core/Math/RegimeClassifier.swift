@@ -1,9 +1,15 @@
 import Foundation
 import Accelerate
 
+/// Strictly causal Market Regime Classifier:
+/// - Generalized Variogram Hurst `H(2)`
+/// - Exact finite-sample Lo-MacKinlay heteroscedasticity-robust `VR(4)` & `Z*(4)`
+/// - Dreiss Choppiness Index `CHOP(14)`
+/// - Causal 2-state linear Kalman Filter + 50-bar OLS Ornstein-Uhlenbeck AR(1) Half-Life
 public enum RegimeClassifier {
     private static let eps = 1e-12
 
+    /// Evaluates full regime snapshot strictly from `candles` (minimum 200 closed bars for non-chop classification).
     public static func evaluate(
         candles: [ClosedCandle],
         timeframe: Timeframe,
@@ -79,6 +85,7 @@ public enum RegimeClassifier {
         )
     }
 
+    /// Generalized Variogram Hurst `H(2)` over lags `tau = 1...16` using OLS slope of `log(V(tau))` vs `log(tau)`.
     public static func computeVariogramHurstH2(logPrices: ContiguousArray<Double>) -> Double {
         let window = min(logPrices.count, 200)
         guard window >= 32 else { return 0.5 }
@@ -117,16 +124,18 @@ public enum RegimeClassifier {
             sxy += dx * (ys[i] - meanY)
         }
         guard sxx > eps else { return 0.5 }
+        // V(tau) ~ tau^(2*H) => H = slope / 2
         let h = (sxy / sxx) * 0.5
         return min(max(VectorIndicators.sanitize(h, fallback: 0.5), 0.01), 0.99)
     }
 
+    /// Exact finite-sample Lo-MacKinlay (1988) heteroscedasticity-robust `VR(q=4)` and `Z*(4)`.
     public static func computeLoMacKinlayVR4(logPrices: ContiguousArray<Double>) -> (vr4: Double, zStar4: Double) {
         let q = 4
         let window = min(logPrices.count, 200)
         guard window >= 24 else { return (1.0, 0.0) }
         let start = logPrices.count - window
-        let nq = window - 1
+        let nq = window - 1 // number of 1-period returns
 
         var r1 = [Double](repeating: 0.0, count: nq)
         for i in 0..<nq {
@@ -135,6 +144,7 @@ public enum RegimeClassifier {
 
         let mu = (logPrices[start + nq] - logPrices[start]) / Double(nq)
 
+        // Unbiased 1-period variance sigma_a^2
         var sumSq1 = 0.0
         for i in 0..<nq {
             let d = r1[i] - mu
@@ -143,6 +153,7 @@ public enum RegimeClassifier {
         let sigmaA2 = sumSq1 / Double(max(1, nq - 1))
         guard sigmaA2 > eps else { return (1.0, 0.0) }
 
+        // Overlapping q-period variance sigma_c^2 with finite-sample bias correction m
         var sumSqQ = 0.0
         for i in q...nq {
             let rq = logPrices[start + i] - logPrices[start + i - q]
@@ -154,6 +165,7 @@ public enum RegimeClassifier {
         let sigmaC2 = sumSqQ / m
         let vr = sigmaC2 / sigmaA2
 
+        // Heteroscedasticity-robust asymptotic variance theta(q)
         var theta = 0.0
         let denomDelta = sumSq1 * sumSq1
         if denomDelta > eps {
@@ -174,6 +186,7 @@ public enum RegimeClassifier {
         return (VectorIndicators.sanitize(vr, fallback: 1.0), VectorIndicators.sanitize(zStar, fallback: 0.0))
     }
 
+    /// Dreiss Choppiness Index `CHOP(14)`.
     public static func computeChop14(candles: [ClosedCandle], period: Int = 14) -> Double {
         guard candles.count >= period + 1 else { return 50.0 }
         let start = candles.count - period
@@ -196,20 +209,23 @@ public enum RegimeClassifier {
         return min(max(VectorIndicators.sanitize(chop, fallback: 50.0), 0.0), 100.0)
     }
 
+    /// Strictly causal 2-state linear Kalman Filter (state = [level, velocity]).
     public static func runCausalKalman2State(
         closes: ContiguousArray<Double>
     ) -> (level: Double, velocity: Double, innovationZ: Double, deviations: ContiguousArray<Double>) {
         guard let first = closes.first else {
             return (0.0, 0.0, 0.0, [])
         }
-        var x0 = first
-        var x1 = 0.0
+        var x0 = first // level
+        var x1 = 0.0   // velocity
 
+        // Covariance matrix P (2x2)
         var p00 = 1.0
         var p01 = 0.0
         var p10 = 0.0
         var p11 = 0.1
 
+        // Process noise Q and measurement noise R scaled to price magnitude
         let scale = max(abs(first) * 0.001, 1e-5)
         let q00 = 0.02 * scale * scale
         let q11 = 0.002 * scale * scale
@@ -220,6 +236,7 @@ public enum RegimeClassifier {
         var lastInnovZ = 0.0
 
         for price in closes {
+            // Predict: x_pred = F * x, F = [[1, 1], [0, 1]]
             let pred0 = x0 + x1
             let pred1 = x1
 
@@ -228,6 +245,7 @@ public enum RegimeClassifier {
             let pp10 = p10 + p11
             let pp11 = p11 + q11
 
+            // Update: H = [1, 0]
             let innovation = price - pred0
             let s = max(pp00 + rMeas, eps)
             let k0 = pp00 / s
@@ -248,6 +266,8 @@ public enum RegimeClassifier {
         return (VectorIndicators.sanitize(x0), VectorIndicators.sanitize(x1), lastInnovZ, deviations)
     }
 
+    /// Rolling 50-bar OLS Ornstein-Uhlenbeck AR(1): `delta_y_t = c + gamma * y_{t-1} + eps_t`.
+    /// Valid mean-reversion requires `-1.0 < gamma < -0.10` and finite `halfLife = -log(2) / log(1 + gamma)`.
     public static func estimateOUHalfLife50(deviations: ContiguousArray<Double>) -> (gamma: Double?, halfLifeBars: Double?) {
         let lookback = 50
         guard deviations.count >= lookback + 1 else { return (nil, nil) }
@@ -292,6 +312,7 @@ public enum RegimeClassifier {
         let normalized = secOfDay < 0 ? secOfDay + 86_400 : secOfDay
         let minuteOfDay = normalized / 60
 
+        // 21:55 - 22:10 UTC daily FX rollover blackout
         if minuteOfDay >= (21 * 60 + 55) && minuteOfDay <= (22 * 60 + 10) {
             return .rolloverBlackout
         }

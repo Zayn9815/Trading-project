@@ -18,6 +18,10 @@ public enum AppTab: String, CaseIterable, Identifiable {
     }
 }
 
+/// Root navigation shell:
+/// - Blocks entry behind `FirstRunDisclosureView` until accepted in GRDB.
+/// - Keeps the single `QuotexBridgeController` `WKWebView` alive in a persistent `ZStack` layer across all tabs.
+/// - Renders the 4-tab frosted Arctic Glass bottom dock + Settings/Protocol Inspector sheets.
 public struct AppNavigationRoot: View {
     @EnvironmentObject private var appState: KryosAppState
     @EnvironmentObject private var thermalMonitor: ThermalBudgetMonitor
@@ -56,6 +60,7 @@ public struct AppNavigationRoot: View {
     private var mainShell: some View {
         VStack(spacing: 0) {
             ZStack {
+                // Layer 0: Persistent Split-Deck (keeps WKWebView alive across tab switches)
                 SplitDeckView(
                     openSettings: { showSettings = true },
                     openProtocolInspector: { showProtocolInspector = true }

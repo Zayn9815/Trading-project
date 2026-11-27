@@ -69,6 +69,7 @@ final class CalibrationAndPromotionTests: XCTestCase {
         let store = ShadowSignalStore(pool: db.shadowPool)
         let pooledKey = PooledStrategyKey(strategyID: .otcExhaustion1m5m, marketKind: .otc, expiryHorizon: .s300, entryMode: .nextCandle)
 
+        // 4 consecutive losses trigger coolingDown quarantine
         for i in 0..<4 {
             let t = TimeInterval(10_000 + i * 600)
             let sig = makeCandidate(symbol: "EURUSD_otc", openTime: t)
@@ -79,6 +80,7 @@ final class CalibrationAndPromotionTests: XCTestCase {
         XCTAssertTrue(quarantined.isCoolingDownQuarantine)
         XCTAssertEqual(quarantined.consecutiveLosses, 4)
 
+        // 14 recovery wins is still < 15 -> remains quarantined
         for i in 0..<14 {
             let t = TimeInterval(20_000 + i * 600)
             let sig = makeCandidate(symbol: "EURUSD_otc", openTime: t)
@@ -88,6 +90,7 @@ final class CalibrationAndPromotionTests: XCTestCase {
         let stillCooling = try await store.pooledCalibrationStats(for: pooledKey)
         XCTAssertTrue(stillCooling.isCoolingDownQuarantine)
 
+        // 15th recovery win exceeds p_BE + 0.05 -> unmutes
         let t15 = TimeInterval(20_000 + 14 * 600)
         let sig15 = makeCandidate(symbol: "EURUSD_otc", openTime: t15)
         try await store.recordSignal(sig15)
@@ -103,21 +106,24 @@ final class CalibrationAndPromotionTests: XCTestCase {
         let keyWin = PooledStrategyKey(strategyID: .otcExhaustion1m5m, marketKind: .otc, expiryHorizon: .s300, entryMode: .nextCandle)
         let keyFail = PooledStrategyKey(strategyID: .otcDriftContinuation1m5m, marketKind: .otc, expiryHorizon: .s300, entryMode: .nextCandle)
 
+        // Promote both to demoForwardTesting via Lab
         try await store.recordLabPromotionResult(pooledKey: keyWin, passedDemoGate: true, oosWinRate: 0.61, oosTrades: 220)
         try await store.recordLabPromotionResult(pooledKey: keyFail, passedDemoGate: true, oosWinRate: 0.56, oosTrades: 220)
 
+        // Add 200 winning-edge trades (135 wins / 200 = 67.5% vs pBE 54.05%) on keyWin
+        // and 20 failing trades on keyFail (must stay in Holm M = 2)
         for i in 0..<200 {
             let t = TimeInterval(50_000 + i * 400)
             let sig = makeCandidate(symbol: "EURUSD_otc", strategy: .otcExhaustion1m5m, openTime: t)
             try await store.recordSignal(sig)
-            let isWin = (i % 3 != 0)
+            let isWin = (i % 3 != 0) // ~66.7% WR, no 4-loss streak
             try await store.gradeExpiredSignals(symbol: "EURUSD_otc", expiryTime: t + 300, closePrice: isWin ? 1.1050 : 1.0950)
         }
         for i in 0..<20 {
             let t = TimeInterval(150_000 + i * 400)
             let sig = makeCandidate(symbol: "EURUSD_otc", strategy: .otcDriftContinuation1m5m, openTime: t)
             try await store.recordSignal(sig)
-            let isWin = (i % 2 == 0)
+            let isWin = (i % 2 == 0) // 50% WR < pBE
             try await store.gradeExpiredSignals(symbol: "EURUSD_otc", expiryTime: t + 300, closePrice: isWin ? 1.1050 : 1.0950)
         }
 

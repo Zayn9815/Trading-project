@@ -1,5 +1,10 @@
 import SwiftUI
 
+/// Strategy Lab:
+/// - Pooled Purged/Embargoed Walk-Forward runner (Strategy x MarketKind x ExpiryHorizon x EntryMode)
+/// - Persistent amber-ice "Gates skipped in replay" banner + conditional Synthetic Payout banner
+/// - Tap-Lag x Payout Stress Matrix highlighting trader's real measured median tap lag from `ExecutionLagProfiler`
+/// - Politis-Romano Stationary Block Bootstrap risk card + Promotion Gate verdict + 24x7 UTC Sapphire Heatmap.
 public struct StrategyLabView: View {
     @EnvironmentObject private var appState: KryosAppState
     @EnvironmentObject private var thermalMonitor: ThermalBudgetMonitor
@@ -29,6 +34,7 @@ public struct StrategyLabView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     headerBar
 
+                    // Persistent amber-ice info banner
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: "info.circle.fill")
                             .foregroundStyle(ArcticGlassTheme.armingAmber)
@@ -163,6 +169,7 @@ public struct StrategyLabView: View {
                         .background(RoundedRectangle(cornerRadius: 10).fill(ArcticGlassTheme.armingAmber.opacity(0.14)))
                 }
 
+                // Promotion Verdict & Core KPIs
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("OOS WR \(String(format: "%.1f%%", report.oosWinRate * 100))  (N=\(report.oosTradeCount))")
@@ -185,6 +192,7 @@ public struct StrategyLabView: View {
                 .padding(14)
                 .arcticGlassCard(thermalDisableGlass: thermalMonitor.policy.disableBlurGlass)
 
+                // Tap-Lag Stress Matrix (highlights personal measured lag column)
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text("TAP-LAG STRESS MATRIX")
@@ -225,6 +233,7 @@ public struct StrategyLabView: View {
                 .padding(14)
                 .arcticGlassCard(thermalDisableGlass: thermalMonitor.policy.disableBlurGlass)
 
+                // Stationary Block Bootstrap Risk Card
                 VStack(alignment: .leading, spacing: 6) {
                     Text("STATIONARY BLOCK BOOTSTRAP (250 TRADES)")
                         .font(.system(size: 11.5, weight: .heavy))
@@ -270,11 +279,12 @@ public struct StrategyLabView: View {
         )
         let verified = appState.protocolConfig.verifiedExpirySlots
         let thermal = thermalMonitor.policy.state
-        let engine = appState.walkForwardEngine
-        Task(priority: .userInitiated) {
-            let res = try? await engine.run(config: cfg, verifiedExpirySlots: verified, thermalTier: thermal)
-            self.outcome = res
-            self.isRunning = false
+        Task.detached(priority: .userInitiated) {
+            let res = try? await appState.walkForwardEngine.run(config: cfg, verifiedExpirySlots: verified, thermalTier: thermal)
+            await MainActor.run {
+                self.outcome = res
+                self.isRunning = false
+            }
         }
     }
 }

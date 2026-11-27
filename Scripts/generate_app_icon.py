@@ -97,16 +97,19 @@ def draw_icon(variant: str) -> Image.Image:
     outer_hex = hex_points(cx, cy, S * 0.385)
     draw.polygon(outer_hex, fill=shield_fill)
 
+    # Crisp hexagonal specular rim
     for i in range(6):
         p1 = outer_hex[i]
         p2 = outer_hex[(i + 1) % 6]
         draw.line([p1, p2], fill=rim_color, width=int(4 * SCALE))
 
+    # Inner subtle calibration bevel
     inner_hex = hex_points(cx, cy, S * 0.345)
     inner_rim = (*rim_color[:3], int(rim_color[3] * 0.35))
     for i in range(6):
         draw.line([inner_hex[i], inner_hex[(i + 1) % 6]], fill=inner_rim, width=int(1.5 * SCALE))
 
+    # Geometric "K" left vertical monolith spine
     spine_x0 = S * 0.355
     spine_x1 = S * 0.425
     spine_y0 = S * 0.285
@@ -117,6 +120,7 @@ def draw_icon(variant: str) -> Image.Image:
         fill=spine_color,
     )
 
+    # Ascending electric-mint breakout ray (upper K arm)
     pivot = (S * 0.435, S * 0.505)
     upper_tip = (S * 0.665, S * 0.295)
     glow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
@@ -126,10 +130,12 @@ def draw_icon(variant: str) -> Image.Image:
     bg = Image.alpha_composite(bg, glow)
 
     draw.line([pivot, upper_tip], fill=mint_color, width=int(28 * SCALE))
+    # Rounded caps for mint ray
     r_cap = 14 * SCALE
     for pt in (pivot, upper_tip):
         draw.ellipse([pt[0] - r_cap, pt[1] - r_cap, pt[0] + r_cap, pt[1] + r_cap], fill=mint_color)
 
+    # Icy-cyan damped Kalman mean-reversion curve (lower K leg)
     curve_pts = []
     steps = 40
     x_start, y_start = S * 0.445, S * 0.515
@@ -145,6 +151,7 @@ def draw_icon(variant: str) -> Image.Image:
     for pt in (curve_pts[0], curve_pts[-1]):
         draw.ellipse([pt[0] - r_cap2, pt[1] - r_cap2, pt[0] + r_cap2, pt[1] + r_cap2], fill=cyan_color)
 
+    # Three precision instrument calibration notches along lower inner arc
     arc_r = S * 0.29
     for deg in (72, 90, 108):
         rad = math.radians(deg)

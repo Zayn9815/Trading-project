@@ -1,5 +1,11 @@
 import Foundation
 
+/// 5-state Anti-Tilt Session Risk Guard:
+/// - Quarter-Kelly stake cap `min(0.25 * max(0.0, p - (1.0 - p) / b), 0.02)` (0% if `p <= p_BE`)
+/// - `cautionHalfSize`: 2 consecutive losses OR -2.5% DD OR `.riskGuardBlind` -> half stake & +4.0% EV floor
+/// - `cooldownLocked`: 3 consecutive losses OR passive stake > 1.35x after loss (anti-Martingale) -> 45 min mute
+/// - `dailyStopLocked`: -5.0% PnL OR 10 trades -> 00:00 UTC
+/// - `dailyProfitLocked`: +6.0% PnL OR 40% giveback from >= +4.0% peak -> 00:00 UTC
 public actor SessionRiskGuard<Store: LedgerStoring>: SessionRiskGuarding {
     private let ledger: Store
     private var activeAnchor: LockoutAnchor?
@@ -98,6 +104,7 @@ public actor SessionRiskGuard<Store: LedgerStoring>: SessionRiskGuarding {
             cachedPeakEquity = equity
         }
 
+        // Anti-Martingale Tilt Circuit Breaker: stake > 1.35x immediately after a loss
         if let prevLossStake = cachedLastLossStake, prevLossStake > 0, stake > (prevLossStake * 1.35) {
             let anchor = LockoutAnchorEvaluator.createAnchor(
                 durationSeconds: 45.0 * 60.0,

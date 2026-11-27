@@ -18,13 +18,18 @@ final class RiskAndBootstrapTests: XCTestCase {
             monotonicProvider: { 500.0 }
         )
 
+        // Record a $10 loss
         _ = try await guardActor.onPassiveOrderClosed(profit: -10.0, isWin: false, equity: 990.0, nowServerEpoch: 1_700_000_000)
 
+        // Placing $15 (> 1.35x of $10) immediately trips anti-Martingale tilt breaker
         let state = try await guardActor.onPassiveOrderOpened(stake: 15.0, equity: 990.0, nowServerEpoch: 1_700_000_060)
         if case .cooldownLocked(let anchor) = state {
             XCTAssertEqual(anchor.reason, .antiMartingaleTiltBreaker)
+            // Tampering wall clock does NOT bypass same-boot monotonic check
             XCTAssertTrue(LockoutAnchorEvaluator.isLockoutActive(anchor, nowServerEpoch: 1_700_999_999, currentBootTimeSec: fixedBoot, currentMonotonicSec: 600.0))
+            // Post-reboot offline (nowServerEpoch == nil) fails closed
             XCTAssertTrue(LockoutAnchorEvaluator.isLockoutActive(anchor, nowServerEpoch: nil, currentBootTimeSec: fixedBoot + 1000, currentMonotonicSec: 99_999.0))
+            // Post-reboot with verified server time past unlock releases lock
             XCTAssertFalse(LockoutAnchorEvaluator.isLockoutActive(anchor, nowServerEpoch: anchor.unlockServerEpoch + 10.0, currentBootTimeSec: fixedBoot + 1000, currentMonotonicSec: 50.0))
         } else {
             XCTFail("Expected cooldownLocked on anti-Martingale violation")
@@ -35,6 +40,7 @@ final class RiskAndBootstrapTests: XCTestCase {
         let db = try makeTempBootstrap()
         let wf = WalkForwardEngine(marketPool: db.marketPool)
 
+        // Empty dataset -> Insufficient Data hard gate
         let cfg = WalkForwardConfig(
             pooledKey: PooledStrategyKey(strategyID: .otcExhaustion1m5m, marketKind: .otc, expiryHorizon: .s300, entryMode: .nextCandle),
             symbols: ["EURUSD_otc"],
@@ -47,6 +53,7 @@ final class RiskAndBootstrapTests: XCTestCase {
             XCTFail("Expected insufficientData when OOS trades < 200")
         }
 
+        // Missing intrabar checkpoints for CURRENT_CANDLE -> Insufficient Data
         let curCfg = WalkForwardConfig(
             pooledKey: PooledStrategyKey(strategyID: .otcExhaustion1m5m, marketKind: .otc, expiryHorizon: .s300, entryMode: .currentCandle),
             symbols: ["EURUSD_otc"],
@@ -62,6 +69,7 @@ final class RiskAndBootstrapTests: XCTestCase {
             XCTFail("Expected insufficientData for CURRENT_CANDLE without intrabar checkpoints")
         }
 
+        // Politis-Romano Stationary Block Bootstrap drawdown bounds
         let returns = (0..<200).map { ($0 % 3 == 0) ? -0.02 : (0.02 * 0.85) }
         let boot = BlockBootstrapSimulator.simulate(tradeReturns: returns, paths: 2_000, tradesPerPath: 250, meanBlockLength: 8.0, seed: 42)
         XCTAssertGreaterThanOrEqual(boot.p95MDD, boot.p50MDD)
@@ -71,8 +79,10 @@ final class RiskAndBootstrapTests: XCTestCase {
         XCTAssertLessThanOrEqual(boot.probabilityDD20Pct, 1.0)
     }
 
+    // MARK: - v1.4 Upgrades Verification
     func testExecutionLagProfilerAndReflexDriftAdvisory() async {
         let profiler = ExecutionLagProfiler()
+        // Establish baseline around 700ms across first 3 trades
         for i in 0..<3 {
             let t = TimeInterval(1000 + i * 100)
             await profiler.noteConfirmedSignal(symbol: "EURUSD_otc", direction: .call, confirmedServerTime: t, entryReferencePrice: 1.1000)
@@ -81,6 +91,7 @@ final class RiskAndBootstrapTests: XCTestCase {
             XCTAssertEqual(sample?.personalTapLagMs ?? 0, 700.0, accuracy: 1.0)
         }
 
+        // Next 5 trades drift to 1400ms (+700ms > +400ms threshold)
         for i in 3..<8 {
             let t = TimeInterval(1000 + i * 100)
             await profiler.noteConfirmedSignal(symbol: "EURUSD_otc", direction: .call, confirmedServerTime: t, entryReferencePrice: 1.1000)
@@ -98,7 +109,9 @@ final class RiskAndBootstrapTests: XCTestCase {
             ShadowSignalRecord(id: "s2", symbol: "GBPUSD_otc", direction: .put, candleOpenTime: 2000, targetExpiryTime: 2300, entryPrice: 1.25, outcome: "win", createdAt: 2000)
         ]
         let fills = [
+            // System-Followed win matching s1
             PassiveFillRecord(orderID: "f1", symbol: "EURUSD_otc", direction: .call, stake: 10, openTime: 1005, expiryTime: 1300, profit: 8.5, isWin: true),
+            // Off-Signal FOMO loss (no matching signal)
             PassiveFillRecord(orderID: "f2", symbol: "USDJPY_otc", direction: .call, stake: 20, openTime: 5000, expiryTime: 5300, profit: -20.0, isWin: false)
         ]
 
@@ -108,7 +121,7 @@ final class RiskAndBootstrapTests: XCTestCase {
         XCTAssertEqual(report.systemFollowedPnL, 8.5, accuracy: 1e-6)
         XCTAssertEqual(report.offSignalFOMOCount, 1)
         XCTAssertEqual(report.offSignalFOMOPnL, -20.0, accuracy: 1e-6)
-        XCTAssertEqual(report.hesitationMissCount, 1)
+        XCTAssertEqual(report.hesitationMissCount, 1) // s2 was a winning signal not traded
         XCTAssertEqual(report.netDisciplineTaxDollars, 20.0, accuracy: 1e-6)
     }
 
