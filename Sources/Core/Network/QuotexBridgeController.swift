@@ -2,7 +2,6 @@ import Foundation
 import WebKit
 import Combine
 
-/// Weak proxy to break the retain cycle between `WKUserContentController` and `QuotexBridgeController`.
 private final class WeakScriptMessageProxy: NSObject, WKScriptMessageHandler {
     weak var target: QuotexBridgeController?
 
@@ -15,18 +14,17 @@ private final class WeakScriptMessageProxy: NSObject, WKScriptMessageHandler {
     }
 }
 
-/// Single `@MainActor` owner of the persistent Quotex `WKWebView`.
-/// Lives across tab switches so WebKit never suspends or drops the passive Quotex socket.
 @MainActor
 public final class QuotexBridgeController: NSObject, ObservableObject, WKNavigationDelegate {
     public let webView: WKWebView
     @Published public private(set) var isConnected: Bool = false
     @Published public private(set) var currentHost: String
     @Published public private(set) var activeSymbol: String?
+    @Published public internal(set) var latestDOMSnapshot: DOMMarketSnapshot?
 
     private let frameParser: QuotexFrameParser
     private let configStore: ProtocolConfigStore
-    private let onEvents: @Sendable ([QXPassiveEvent]) async -> Void
+    internal let onEvents: @Sendable ([QXPassiveEvent]) async -> Void
     private var proxy: WeakScriptMessageProxy?
     private var isCleanedUp = false
 
@@ -56,6 +54,7 @@ public final class QuotexBridgeController: NSObject, ObservableObject, WKNavigat
             )
             userContentController.addUserScript(script)
         }
+        Self.injectDOMTelemetryReader(into: userContentController)
         configuration.userContentController = userContentController
 
         self.webView = WKWebView(frame: .zero, configuration: configuration)
@@ -82,8 +81,6 @@ public final class QuotexBridgeController: NSObject, ObservableObject, WKNavigat
         loadActiveMirror()
     }
 
-    /// Manually switches the displayed Quotex chart tab when the user taps a Watchlist HUD card.
-    /// Executes strictly in `WKContentWorld.defaultClient` and NEVER touches Call/Put or stake inputs.
     public func switchDisplayedAsset(displayName: String, marketKind: MarketKind) async -> Bool {
         let cfg = await configStore.currentConfig()
         guard let helperURL = Bundle.main.url(forResource: "AssetSwitchHelper", withExtension: "js"),
@@ -122,13 +119,11 @@ public final class QuotexBridgeController: NSObject, ObservableObject, WKNavigat
         webView.navigationDelegate = nil
     }
 
-    // MARK: - Jetsam Recovery
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         isConnected = false
         loadActiveMirror()
     }
 
-    // MARK: - Passive Telemetry Ingestion
     fileprivate func handleScriptMessage(_ message: WKScriptMessage) {
         guard message.name == "qxTelemetry",
               let body = message.body as? [String: Any],
@@ -140,8 +135,10 @@ public final class QuotexBridgeController: NSObject, ObservableObject, WKNavigat
         switch type {
         case "ws_open":
             isConnected = true
+            Task { await frameParser.resetSessionState() }
         case "ws_close":
             isConnected = false
+            Task { await frameParser.resetSessionState() }
         case "text":
             guard let frame = body["data"] as? String else { return }
             Task {
@@ -159,6 +156,10 @@ public final class QuotexBridgeController: NSObject, ObservableObject, WKNavigat
                 if !events.isEmpty {
                     await self.dispatchParsedEvents(events)
                 }
+            }
+        case "dom_snapshot":
+            if let snapshotDict = body["snapshot"] as? [String: Any] {
+                ingestDOMSnapshotDictionary(snapshotDict)
             }
         case "dom_sentiment":
             if let sym = body["symbol"] as? String, !sym.isEmpty,

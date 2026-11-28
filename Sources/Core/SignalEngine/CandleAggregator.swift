@@ -21,8 +21,6 @@ public struct AggregationResult: Sendable {
     public let formingByTimeframe: [Timeframe: FormingCandle]
 }
 
-/// Per-selected-pair actor that aggregates ticks strictly into `enabledTimeframes`.
-/// Disabled timeframes perform ZERO aggregation, checkpointing, or buffer work.
 public actor CandleAggregator {
     public let symbol: String
     private var enabledTimeframes: Set<Timeframe>
@@ -56,8 +54,20 @@ public actor CandleAggregator {
 
     public func seedHistoricalBars(_ bars: [ClosedCandle], for timeframe: Timeframe) {
         guard !isStopped, enabledTimeframes.contains(timeframe) else { return }
-        let sorted = bars.sorted { $0.openTime < $1.openTime }
+        var byOpenTime: [TimeInterval: ClosedCandle] = [:]
+        if let existing = closedBuffers[timeframe] {
+            for bar in existing { byOpenTime[bar.openTime] = bar }
+        }
+        for bar in bars {
+            byOpenTime[bar.openTime] = bar
+        }
+        let sorted = byOpenTime.values.sorted { $0.openTime < $1.openTime }
         closedBuffers[timeframe] = Array(sorted.suffix(maxBufferBars))
+    }
+
+    public func formingCandle(for timeframe: Timeframe) -> FormingCandle? {
+        guard !isStopped, enabledTimeframes.contains(timeframe) else { return nil }
+        return forming[timeframe]
     }
 
     public func closedBars(for timeframe: Timeframe) -> [ClosedCandle] {
@@ -106,7 +116,6 @@ public actor CandleAggregator {
 
             if var current = forming[tf] {
                 if bucketStart > current.openTime {
-                    // Close previous candle
                     let closed = ClosedCandle(
                         symbol: symbol,
                         timeframe: tf,
@@ -131,7 +140,6 @@ public actor CandleAggregator {
                     }
                     closedBuffers[tf] = buf
 
-                    // Start new candle
                     var next = FormingCandle(
                         symbol: symbol,
                         timeframe: tf,
@@ -150,6 +158,7 @@ public actor CandleAggregator {
                     Self.recordCheckpoints(&next, elapsed: elapsed, price: tick.price, duration: dur)
                     forming[tf] = next
                 } else if bucketStart == current.openTime {
+                    guard tick.serverTimestamp >= current.lastTickServerTime else { continue }
                     current.high = max(current.high, tick.price)
                     current.low = min(current.low, tick.price)
                     current.close = tick.price
@@ -182,20 +191,10 @@ public actor CandleAggregator {
     }
 
     private static func recordCheckpoints(_ bar: inout FormingCandle, elapsed: Double, price: Double, duration: Double) {
-        if bar.priceAtT0 == nil && elapsed >= 0.0 && elapsed <= 0.49 {
-            bar.priceAtT0 = price
-        }
-        if bar.priceAtT05 == nil && elapsed >= 0.5 && elapsed < 1.0 {
-            bar.priceAtT05 = price
-        }
-        if bar.priceAtT10 == nil && elapsed >= 1.0 && elapsed < 2.0 {
-            bar.priceAtT10 = price
-        }
-        if bar.priceAtT20 == nil && elapsed >= 2.0 && elapsed < 3.5 {
-            bar.priceAtT20 = price
-        }
-        if duration == 60.0 && elapsed >= 55.0 && elapsed < 57.0 && bar.second55Price == nil {
-            bar.second55Price = price
-        }
+        if bar.priceAtT0 == nil && elapsed >= 0.0 && elapsed <= 0.49 { bar.priceAtT0 = price }
+        if bar.priceAtT05 == nil && elapsed >= 0.5 && elapsed < 1.0 { bar.priceAtT05 = price }
+        if bar.priceAtT10 == nil && elapsed >= 1.0 && elapsed < 2.0 { bar.priceAtT10 = price }
+        if bar.priceAtT20 == nil && elapsed >= 2.0 && elapsed < 3.5 { bar.priceAtT20 = price }
+        if duration == 60.0 && elapsed >= 55.0 && elapsed < 57.0 && bar.second55Price == nil { bar.second55Price = price }
     }
 }

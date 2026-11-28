@@ -2,7 +2,6 @@ import SwiftUI
 import AVFoundation
 import WebKit
 
-/// Central `@MainActor` DI container & reactive app state coordinator for Kryos Signal.
 @MainActor
 public final class KryosAppState: ObservableObject {
     public let bootstrap: DatabaseBootstrap
@@ -53,6 +52,13 @@ public final class KryosAppState: ObservableObject {
     @Published public var isAlertPausedForAccountSwitch: Bool = false
     @Published public var sparklinesBySymbol: [String: [Double]] = [:]
 
+    @Published public var manualScanState: ManualScanRunState = .idle
+    @Published public var presentedManualScanResult: ManualScanResult?
+    @Published public var domTelemetryStatus: DOMTelemetryStatus = DOMTelemetryStatus()
+
+    private var countdownTask: Task<Void, Never>?
+    private var latestCountdownSeconds: Int?
+
     public init() {
         let db = try! DatabaseBootstrap()
         self.bootstrap = db
@@ -99,15 +105,11 @@ public final class KryosAppState: ObservableObject {
             initialHost: "qxbroker.com",
             frameParser: frameParser,
             configStore: configStore,
-            onEvents: { events in
-                await sinkBox.send(events)
-            }
+            onEvents: { events in await sinkBox.send(events) }
         )
         self.socketActor = QuotexSocketActor(
             frameParser: frameParser,
-            onEvents: { events in
-                await sinkBox.send(events)
-            }
+            onEvents: { events in await sinkBox.send(events) }
         )
 
         sinkBox.set { [weak self] events in
@@ -137,9 +139,7 @@ public final class KryosAppState: ObservableObject {
         self.protocolConfig = loadedConfig
         self.selectedPairs = loadedPairs
         self.signingDaysRemaining = daysLeft
-        if let first = loadedPairs.first {
-            self.activeChartSymbol = first.symbol
-        }
+        if let first = loadedPairs.first { self.activeChartSymbol = first.symbol }
 
         await orchestrator.updateScanConfiguration(
             scanMode: scanMode,
@@ -147,8 +147,34 @@ public final class KryosAppState: ObservableObject {
             intrabarMasterEnabled: protocolConfig.enableExperimentalCurrentCandle,
             verifiedExpirySlots: protocolConfig.verifiedExpirySlots
         )
+        await seedSelectedPairsFromStore()
         await refreshAuditSummaries()
+        startCountdownLoop()
         bridgeController.switchMirrorHost(loadedConfig.activeMirrorHost)
+    }
+
+    private func seedSelectedPairsFromStore() async {
+        for pair in selectedPairs {
+            for tf in pair.enabledTimeframes {
+                if let bars = try? await marketStore.fetchCandles(symbol: pair.symbol, timeframe: tf, limit: 300),
+                   !bars.isEmpty {
+                    await orchestrator.seedHistory(symbol: pair.symbol, timeframe: tf, bars: bars)
+                }
+            }
+        }
+    }
+
+    private func startCountdownLoop() {
+        countdownTask?.cancel()
+        countdownTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self else { break }
+                let nowServer = await self.clockSync.currentServerTime() ?? Date().timeIntervalSince1970
+                _ = await self.orchestrator.armingFSM.expireWindowIfNeeded(nowServerEpoch: nowServer)
+                self.rebuildHUDModel()
+            }
+        }
     }
 
     public func acceptDisclosure() {
@@ -160,7 +186,46 @@ public final class KryosAppState: ObservableObject {
         }
     }
 
-    /// Account-Switch Protocol: pauses alerts 2s, swaps LedgerStore + SessionRiskGuard atomically, switches HUD chrome.
+    public func triggerManualScan(symbol: String? = nil) {
+        guard manualScanState.canTriggerScan else { return }
+        let targetSymbol = symbol ?? activeChartSymbol
+        manualScanState = .scanning(symbol: targetSymbol)
+
+        Task {
+            let freshDOM = await bridgeController.captureDOMSnapshot()
+            if let snap = freshDOM { self.applyDOMStatus(snap) }
+            let nowServer = await clockSync.currentServerTime() ?? Date().timeIntervalSince1970
+            let result = await orchestrator.runManualScan(
+                symbol: targetSymbol,
+                freshDOMSnapshot: freshDOM,
+                nowServerEpoch: nowServer
+            )
+            self.presentedManualScanResult = result
+            self.startManualScanCooldown(seconds: 4)
+        }
+    }
+
+    private func startManualScanCooldown(seconds: Int) {
+        Task {
+            for remaining in stride(from: seconds, through: 1, by: -1) {
+                self.manualScanState = .cooldown(remainingSeconds: remaining)
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+            self.manualScanState = .idle
+        }
+    }
+
+    private func applyDOMStatus(_ snap: DOMMarketSnapshot) {
+        self.domTelemetryStatus = DOMTelemetryStatus(
+            isConnected: true,
+            selectorHealthPct: snap.selectorHealthScore * 100.0,
+            activeDomSymbol: snap.normalizedSymbol ?? snap.activeAssetName,
+            domPayoutPct: snap.payoutPercent,
+            accountMode: snap.accountMode.rawValue.uppercased(),
+            lastUpdated: Date()
+        )
+    }
+
     public func switchAccountMode(toDemo: Bool) {
         guard toDemo != isDemoMode else { return }
         isAlertPausedForAccountSwitch = true
@@ -188,9 +253,7 @@ public final class KryosAppState: ObservableObject {
                 intrabarMasterEnabled: protocolConfig.enableExperimentalCurrentCandle,
                 verifiedExpirySlots: protocolConfig.verifiedExpirySlots
             )
-            if mode == .focus {
-                await socketActor.disconnect()
-            }
+            if mode == .focus { await socketActor.disconnect() }
             self.rebuildHUDModel()
         }
     }
@@ -220,6 +283,7 @@ public final class KryosAppState: ObservableObject {
                     intrabarMasterEnabled: protocolConfig.enableExperimentalCurrentCandle,
                     verifiedExpirySlots: protocolConfig.verifiedExpirySlots
                 )
+                await seedSelectedPairsFromStore()
                 try? await marketStore.saveSelectedPairs(selectedPairs)
                 await shadowStore.updateSelectedSymbolsForHolm(Set(selectedPairs.map(\.symbol)))
                 self.rebuildHUDModel()
@@ -228,9 +292,7 @@ public final class KryosAppState: ObservableObject {
     }
 
     public func saveSelectedPairsOrderAndSettings() {
-        for i in selectedPairs.indices {
-            selectedPairs[i].sortOrder = i
-        }
+        for i in selectedPairs.indices { selectedPairs[i].sortOrder = i }
         Task {
             await orchestrator.updateScanConfiguration(
                 scanMode: scanMode,
@@ -244,21 +306,16 @@ public final class KryosAppState: ObservableObject {
     }
 
     public func refreshAuditSummaries() async {
-        let fills: [PassiveFillRecord]
-        if isDemoMode {
-            fills = (try? await demoLedger.fetchSettledFills()) ?? []
-        } else {
-            fills = (try? await realLedger.fetchSettledFills()) ?? []
-        }
+        let fills: [PassiveFillRecord] = isDemoMode
+            ? ((try? await demoLedger.fetchSettledFills()) ?? [])
+            : ((try? await realLedger.fetchSettledFills()) ?? [])
         let shadows = (try? await shadowStore.fetchAllSignals()) ?? []
         self.disciplineReport = DisciplineAuditor.audit(settledFills: fills, shadowSignals: shadows)
 
         let keys = (try? await shadowStore.fetchAllPooledKeys()) ?? []
         var stats: [PooledCalibrationStats] = []
         for k in keys {
-            if let st = try? await shadowStore.pooledCalibrationStats(for: k) {
-                stats.append(st)
-            }
+            if let st = try? await shadowStore.pooledCalibrationStats(for: k) { stats.append(st) }
         }
         self.pooledStats = stats
     }
@@ -268,9 +325,7 @@ public final class KryosAppState: ObservableObject {
         case .active:
             audioCoordinator.deactivateForForegroundSplitDeck()
         case .background:
-            if pipCoordinator.isPiPActive {
-                audioCoordinator.activateForPiP()
-            }
+            if pipCoordinator.isPiPActive { audioCoordinator.activateForPiP() }
         default:
             break
         }
@@ -282,9 +337,7 @@ public final class KryosAppState: ObservableObject {
             switch event {
             case .authenticated(_, let demo):
                 await healthMonitor.recordAuthenticated(at: nowMono)
-                if demo != isDemoMode {
-                    switchAccountMode(toDemo: demo)
-                }
+                if demo != isDemoMode { switchAccountMode(toDemo: demo) }
 
             case .instrumentsList(let list):
                 await healthMonitor.recordValidInstrumentsList(at: nowMono)
@@ -292,11 +345,16 @@ public final class KryosAppState: ObservableObject {
                 self.instruments = list
 
             case .activeChartSymbolChanged(let symbol):
-                self.activeChartSymbol = symbol
-                _ = await orchestrator.armingFSM.handlePairChanged(newActiveSymbol: symbol)
+                let norm = QuotexFrameParser.normalizeSymbol(symbol)
+                self.activeChartSymbol = norm.isEmpty ? symbol : norm
+                _ = await orchestrator.armingFSM.handlePairChanged(newActiveSymbol: self.activeChartSymbol)
 
             case .depthSentimentUpdated(let symbol, let callRatio):
                 await orchestrator.updateSentiment(symbol: symbol, callRatio: callRatio)
+
+            case .domSnapshot(let snapshot):
+                applyDOMStatus(snapshot)
+                await orchestrator.updateDOMSnapshot(snapshot)
 
             case .tick(let tick):
                 await clockSync.ingestTick(serverTimestamp: tick.serverTimestamp, monotonicArrivalSec: tick.monotonicArrivalSec)
@@ -305,10 +363,48 @@ public final class KryosAppState: ObservableObject {
                 if series.count > 40 { series.removeFirst(series.count - 40) }
                 sparklinesBySymbol[tick.symbol] = series
 
-            case .historyChunk(_, let tf, _, let bars):
+                let minEV: Double = {
+                    if case .cautionHalfSize(_, let reqEV) = riskState { return reqEV }
+                    return 0.02
+                }()
+                let serverNow = await clockSync.currentServerTime() ?? tick.serverTimestamp
+                let outcome = await orchestrator.ingestTickAndEvaluate(
+                    tick,
+                    nowServerEpoch: serverNow,
+                    minRequiredEV: minEV,
+                    calibrationLookup: { [shadowStore] key in try? await shadowStore.pooledCalibrationStats(for: key) }
+                )
+                if let sec = outcome.secondsToClose { self.latestCountdownSeconds = sec }
+                if !outcome.newlyClosedCandles.isEmpty {
+                    try? await marketStore.upsertCandles(outcome.newlyClosedCandles)
+                    for closed in outcome.newlyClosedCandles {
+                        try? await shadowStore.gradeExpiredSignals(
+                            symbol: closed.symbol,
+                            expiryTime: closed.openTime + Double(closed.timeframe.rawValue),
+                            closePrice: closed.close
+                        )
+                    }
+                }
+                for cand in outcome.emittedCandidates {
+                    try? await shadowStore.recordSignal(cand)
+                    self.latestCandidate = cand
+                }
+                if let confirmed = outcome.confirmedSignal {
+                    self.latestCandidate = confirmed
+                    if !isAlertPausedForAccountSwitch && !confirmed.isShadowOnly {
+                        if confirmed.direction == .call {
+                            feedbackEngine.playCallConfirmed(symbol: confirmed.bucket.symbol)
+                        } else {
+                            feedbackEngine.playPutConfirmed(symbol: confirmed.bucket.symbol)
+                        }
+                    }
+                }
+
+            case .historyChunk(let symbol, let tf, _, let bars):
                 let serverNow = await clockSync.currentServerTime() ?? Date().timeIntervalSince1970
                 let closed = await paginator.filterClosedBars(bars, timeframe: tf, serverNow: serverNow)
                 try? await marketStore.upsertCandles(closed)
+                await orchestrator.seedHistory(symbol: symbol, timeframe: tf, bars: closed)
 
             case .orderOpened(let orderID, let symbol, let dir, let stake, let openTime, let expiryTime, let isDemo):
                 await orchestrator.noteOrderOpened(orderID: orderID, symbol: symbol, direction: dir)
@@ -364,13 +460,9 @@ public final class KryosAppState: ObservableObject {
         Task {
             let arming = await orchestrator.armingFSM.currentState()
             let reflex = await lagProfiler.reflexStatus()
-            let summary: String
-            if scanMode == .focus {
-                summary = "Now scanning: \(activeChartSymbol)"
-            } else {
-                let count = min(selectedPairs.count, thermalMonitor.policy.maxActivePairs)
-                summary = "Watchlist: \(count) pair\(count == 1 ? "" : "s")"
-            }
+            let summary: String = scanMode == .focus
+                ? "Now scanning: \(activeChartSymbol)"
+                : "Watchlist: \(min(selectedPairs.count, thermalMonitor.policy.maxActivePairs)) pair\(min(selectedPairs.count, thermalMonitor.policy.maxActivePairs) == 1 ? "" : "s")"
             let model = HUDRenderModel(
                 accountIsDemo: isDemoMode,
                 connectionIsLive: bridgeController.isConnected,
@@ -381,7 +473,7 @@ public final class KryosAppState: ObservableObject {
                 activeTickSource: .sniffer,
                 armingState: arming,
                 riskState: riskState,
-                countdownSeconds: nil,
+                countdownSeconds: latestCountdownSeconds,
                 expiryMismatchWarning: false,
                 reflexDriftAdvisory: reflex.advisoryBanner
             )
@@ -391,10 +483,8 @@ public final class KryosAppState: ObservableObject {
     }
 }
 
-/// Hidden 1x1 host view anchoring `AVSampleBufferDisplayLayer` in the window hierarchy for app-lifetime PiP.
 public struct HiddenPiPLayerHost: UIViewRepresentable {
     public let displayLayer: AVSampleBufferDisplayLayer
-
     public func makeUIView(context: Context) -> UIView {
         let view = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
         view.isUserInteractionEnabled = false
@@ -403,11 +493,8 @@ public struct HiddenPiPLayerHost: UIViewRepresentable {
         view.layer.addSublayer(displayLayer)
         return view
     }
-
     public func updateUIView(_ uiView: UIView, context: Context) {
-        if displayLayer.superlayer !== uiView.layer {
-            uiView.layer.addSublayer(displayLayer)
-        }
+        if displayLayer.superlayer !== uiView.layer { uiView.layer.addSublayer(displayLayer) }
     }
 }
 
@@ -415,7 +502,6 @@ public struct HiddenPiPLayerHost: UIViewRepresentable {
 public struct KryosSignalApp: App {
     @StateObject private var appState = KryosAppState()
     @Environment(\.scenePhase) private var scenePhase
-
     public init() {}
 
     public var body: some Scene {
@@ -424,7 +510,6 @@ public struct KryosSignalApp: App {
                 HiddenPiPLayerHost(displayLayer: appState.pipCoordinator.displayLayer)
                     .frame(width: 1, height: 1)
                     .allowsHitTesting(false)
-
                 AppNavigationRoot()
                     .environmentObject(appState)
                     .environmentObject(appState.thermalMonitor)
@@ -433,9 +518,7 @@ public struct KryosSignalApp: App {
                     .environmentObject(appState.bridgeController)
             }
             .preferredColorScheme(.dark)
-            .onChange(of: scenePhase) { _, newPhase in
-                appState.handleScenePhaseChange(newPhase)
-            }
+            .onChange(of: scenePhase) { _, newPhase in appState.handleScenePhaseChange(newPhase) }
             .onChange(of: appState.thermalMonitor.policy) { _, newPolicy in
                 appState.pipCoordinator.applyThermalTier(newPolicy.state)
                 Task {
@@ -450,22 +533,10 @@ public struct KryosSignalApp: App {
     }
 }
 
-
-/// Thread-safe late-bound event sink (avoids capturing a mutable local var in @Sendable closures).
 final class EventSinkBox: @unchecked Sendable {
     private let lock = NSLock()
     private var sink: (@Sendable ([QXPassiveEvent]) async -> Void)?
-
-    func set(_ newSink: @escaping @Sendable ([QXPassiveEvent]) async -> Void) {
-        lock.lock(); sink = newSink; lock.unlock()
-    }
-
-    private func current() -> (@Sendable ([QXPassiveEvent]) async -> Void)? {
-        lock.lock(); defer { lock.unlock() }
-        return sink
-    }
-
-    func send(_ events: [QXPassiveEvent]) async {
-        if let current = current() { await current(events) }
-    }
+    func set(_ newSink: @escaping @Sendable ([QXPassiveEvent]) async -> Void) { lock.lock(); sink = newSink; lock.unlock() }
+    private func current() -> (@Sendable ([QXPassiveEvent]) async -> Void)? { lock.lock(); defer { lock.unlock() }; return sink }
+    func send(_ events: [QXPassiveEvent]) async { if let current = current() { await current(events) } }
 }

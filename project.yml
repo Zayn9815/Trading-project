@@ -37,9 +37,12 @@ targets:
           - App/Info.plist
           - Core/Network/WebSocketSniffer.js
           - Core/Network/AssetSwitchHelper.js
+          - Core/Network/DOMTelemetryReader.js
       - path: Sources/Core/Network/WebSocketSniffer.js
         buildPhase: resources
       - path: Sources/Core/Network/AssetSwitchHelper.js
+        buildPhase: resources
+      - path: Sources/Core/Network/DOMTelemetryReader.js
         buildPhase: resources
     settings:
       base:
