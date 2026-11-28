@@ -121,7 +121,7 @@ final class AdvancedMathPsychologyDOMTests: XCTestCase {
             nowEpoch: now
         )
         XCTAssertFalse(okRes.hasBlockingDivergence)
-        XCTAssertGreaterThanOrEqual(okRes.confirmationScore, 70.0)
+        XCTAssertGreaterThanOrEqual(okRes.confirmationScore, 70)
 
         let closedSnap = DOMMarketSnapshot(
             activeAssetName: "EUR/USD (OTC)",
