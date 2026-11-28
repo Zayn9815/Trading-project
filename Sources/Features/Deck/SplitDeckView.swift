@@ -3,19 +3,10 @@ import WebKit
 
 private struct PersistentWebViewRepresentable: UIViewRepresentable {
     let webView: WKWebView
-
-    func makeUIView(context: Context) -> WKWebView {
-        webView
-    }
-
+    func makeUIView(context: Context) -> WKWebView { webView }
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 }
 
-/// Primary Execution Surface (1m/5m Split-Deck):
-/// - Root wrapped in `GeometryReader` with `.ignoresSafeArea(.keyboard, edges: .bottom)` attached directly.
-/// - v1.4 Static 2px Luminous Top-Edge Peripheral Bezel (zero animation loops).
-/// - Top Pinned Arctic Glass HUD Bar (76–88 pt fixed height) leaving 82–88% viewport height unobstructed for Quotex.
-/// - Tap center cluster for 11-field Signal Diagnostic Popover.
 public struct SplitDeckView: View {
     @EnvironmentObject private var appState: KryosAppState
     @EnvironmentObject private var thermalMonitor: ThermalBudgetMonitor
@@ -34,14 +25,10 @@ public struct SplitDeckView: View {
 
     private var peripheralBezelColor: Color {
         switch appState.hudModel.armingState {
-        case .confirmed(let sig, _):
-            return sig.direction == .call ? ArcticGlassTheme.callMint : ArcticGlassTheme.putCrimson
-        case .arming:
-            return ArcticGlassTheme.armingAmber
-        case .aborted:
-            return ArcticGlassTheme.putCrimson
-        case .scanning, .disciplineTelemetryOnly:
-            return ArcticGlassTheme.textMuted.opacity(0.45)
+        case .confirmed(let sig, _): return sig.direction == .call ? ArcticGlassTheme.callMint : ArcticGlassTheme.putCrimson
+        case .arming: return ArcticGlassTheme.armingAmber
+        case .aborted: return ArcticGlassTheme.putCrimson
+        case .scanning, .disciplineTelemetryOnly: return ArcticGlassTheme.textMuted.opacity(0.45)
         }
     }
 
@@ -57,70 +44,45 @@ public struct SplitDeckView: View {
 
     private var stateAccentColor: Color {
         switch appState.hudModel.armingState {
-        case .confirmed(let sig, _):
-            return sig.direction == .call ? ArcticGlassTheme.callMint : ArcticGlassTheme.putCrimson
-        case .arming:
-            return ArcticGlassTheme.armingAmber
-        case .aborted:
-            return ArcticGlassTheme.putCrimson
-        case .scanning, .disciplineTelemetryOnly:
-            return ArcticGlassTheme.iceCyan
+        case .confirmed(let sig, _): return sig.direction == .call ? ArcticGlassTheme.callMint : ArcticGlassTheme.putCrimson
+        case .arming: return ArcticGlassTheme.armingAmber
+        case .aborted: return ArcticGlassTheme.putCrimson
+        case .scanning, .disciplineTelemetryOnly: return ArcticGlassTheme.iceCyan
         }
     }
 
     public var body: some View {
         GeometryReader { _ in
             VStack(spacing: 0) {
-                // v1.4 Peripheral Eyes-On-Chart Static 2px Luminous Top-Edge Bezel
-                Rectangle()
-                    .fill(peripheralBezelColor)
-                    .frame(height: 2)
+                Rectangle().fill(peripheralBezelColor).frame(height: 2)
+                hudBar.frame(height: 82).padding(.horizontal, 8).padding(.vertical, 4)
 
-                // Top Pinned Arctic Glass HUD Bar (82 pt fixed height)
-                hudBar
-                    .frame(height: 82)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-
-                // Persistent crimson warning strip ONLY when health degraded or expiry mismatch
                 if let warning = activeWarningBanner {
                     Button(action: openProtocolInspector) {
                         HStack(spacing: 6) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(size: 11, weight: .bold))
-                            Text(warning)
-                                .font(.system(size: 11, weight: .bold))
-                                .lineLimit(1)
+                            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11, weight: .bold))
+                            Text(warning).font(.system(size: 11, weight: .bold)).lineLimit(1)
                             Spacer()
-                            Text("Inspector")
-                                .font(.system(size: 10, weight: .heavy))
-                                .underline()
+                            Text("Inspector").font(.system(size: 10, weight: .heavy)).underline()
                         }
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
                         .background(ArcticGlassTheme.putCrimson.opacity(0.88))
                     }
                     .buttonStyle(.plain)
                 }
 
-                // v1.4 Subtle Amber Reflex Fatigue Advisory (non-blocking)
                 if let drift = appState.hudModel.reflexDriftAdvisory {
                     HStack(spacing: 6) {
-                        Image(systemName: "gauge.with.dots.needle.67percent")
-                            .font(.system(size: 11))
-                        Text(drift)
-                            .font(.system(size: 11, weight: .semibold))
-                            .monospacedDigit()
+                        Image(systemName: "gauge.with.dots.needle.67percent").font(.system(size: 11))
+                        Text(drift).font(.system(size: 11, weight: .semibold)).monospacedDigit()
                         Spacer()
                     }
                     .foregroundStyle(ArcticGlassTheme.canvasTop)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 3)
+                    .padding(.horizontal, 10).padding(.vertical, 3)
                     .background(ArcticGlassTheme.armingAmber.opacity(0.92))
                 }
 
-                // Persistent Quotex WKWebView (unobstructed 82-88% viewport)
                 PersistentWebViewRepresentable(webView: bridgeController.webView)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -128,132 +90,100 @@ public struct SplitDeckView: View {
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .popover(isPresented: $showDiagnosticPopover) {
-            diagnosticPopoverContent
-                .presentationCompactAdaptation(.popover)
+            diagnosticPopoverContent.presentationCompactAdaptation(.popover)
+        }
+        .sheet(item: $appState.presentedManualScanResult) { scanResult in
+            ManualScanResultSheet(
+                result: scanResult,
+                runState: appState.manualScanState,
+                onRescan: { appState.triggerManualScan(symbol: scanResult.symbol) }
+            )
+            .environmentObject(thermalMonitor)
+            .presentationDetents([.large, .medium])
+            .presentationDragIndicator(.visible)
         }
     }
 
     private var activeWarningBanner: String? {
         switch appState.healthState {
-        case .signalsDisabled(let reason):
-            return "SIGNALS DISABLED — \(reason)"
-        case .riskGuardBlind:
-            return "Order Telemetry Degraded — Anti-Martingale Breaker Offline"
-        case .healthy:
-            if appState.hudModel.expiryMismatchWarning {
-                return "Expiry Mismatch (> +/-5s drift) — Align Quotex Timer"
-            }
-            return nil
+        case .signalsDisabled(let reason): return "SIGNALS DISABLED — \(reason)"
+        case .riskGuardBlind: return "Order Telemetry Degraded — Anti-Martingale Breaker Offline"
+        case .healthy: return appState.hudModel.expiryMismatchWarning ? "Expiry Mismatch (> +/-5s drift) — Align Quotex Timer" : nil
         }
     }
 
     private var hudBar: some View {
-        HStack(spacing: 10) {
-            // Left Cluster: ScoreRingGaugeView + "Now scanning" + DEMO/REAL badge
-            HStack(spacing: 8) {
-                ScoreRingGaugeView(
-                    score: appState.latestCandidate?.setupQualityScore ?? 0,
-                    size: 44,
-                    mode: .quality
-                )
-
-                VStack(alignment: .leading, spacing: 3) {
+        HStack(spacing: 6) {
+            HStack(spacing: 6) {
+                ScoreRingGaugeView(score: appState.latestCandidate?.setupQualityScore ?? 0, size: 40, mode: .quality)
+                VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
                         Text(appState.isDemoMode ? "DEMO" : "REAL")
-                            .font(.system(size: 9.5, weight: .heavy))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1.5)
-                            .foregroundStyle(appState.isDemoMode ? ArcticGlassTheme.canvasTop : ArcticGlassTheme.canvasTop)
+                            .font(.system(size: 9, weight: .heavy))
+                            .padding(.horizontal, 5).padding(.vertical, 1.5)
+                            .foregroundStyle(ArcticGlassTheme.canvasTop)
                             .background(Capsule().fill(appState.isDemoMode ? ArcticGlassTheme.armingAmber : ArcticGlassTheme.callMint))
-
                         if appState.hudModel.activeTickSource == .derivReference {
-                            Text("REF")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(ArcticGlassTheme.iceCyan)
+                            Text("REF").font(.system(size: 8.5, weight: .bold)).foregroundStyle(ArcticGlassTheme.iceCyan)
                         }
                     }
-
                     Text(appState.hudModel.scanningSummaryLabel)
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(ArcticGlassTheme.textPrimary)
                         .lineLimit(1)
                 }
             }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
 
-            // Center Cluster: Primary State Capsule (tap for 11-field Diagnostic Popover)
-            Button {
-                showDiagnosticPopover = true
-            } label: {
+            Button { showDiagnosticPopover = true } label: {
                 VStack(spacing: 2) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 5) {
                         Text(headlineLabel)
-                            .font(.system(size: 15, weight: .heavy))
-                            .tracking(0.8)
+                            .font(.system(size: 13.5, weight: .heavy))
+                            .tracking(0.6)
                             .foregroundStyle(stateAccentColor)
-
+                            .lineLimit(1)
                         if let cd = appState.hudModel.countdownSeconds {
                             Text("\(cd)s")
-                                .font(.system(size: 18, weight: .bold, design: .rounded))
+                                .font(.system(size: 16, weight: .bold, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle(ArcticGlassTheme.textPrimary)
                         }
                     }
-
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         if let cand = appState.latestCandidate {
-                            Text(cand.bucket.expiryHorizon.shortLabel)
-                                .font(.system(size: 10.5, weight: .bold))
-                                .monospacedDigit()
-                                .foregroundStyle(ArcticGlassTheme.textSecondary)
-                            Text("\(Int(round(cand.payoutDecimal * 100)))%")
-                                .font(.system(size: 10.5, weight: .bold))
-                                .monospacedDigit()
-                                .foregroundStyle(ArcticGlassTheme.callMint)
+                            Text(cand.bucket.expiryHorizon.shortLabel).font(.system(size: 10, weight: .bold)).monospacedDigit().foregroundStyle(ArcticGlassTheme.textSecondary)
+                            Text("\(Int(round(cand.payoutDecimal * 100)))%").font(.system(size: 10, weight: .bold)).monospacedDigit().foregroundStyle(ArcticGlassTheme.callMint)
                             if cand.requiresIntrabarWarning {
-                                Text("Intrabar - can repaint")
-                                    .font(.system(size: 9.5, weight: .bold))
-                                    .foregroundStyle(ArcticGlassTheme.armingAmber)
+                                Text("Intrabar").font(.system(size: 9, weight: .bold)).foregroundStyle(ArcticGlassTheme.armingAmber)
                             }
                         } else {
-                            Text("Tap for 11-field telemetry")
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(ArcticGlassTheme.textMuted)
+                            Text("Tap for telemetry").font(.system(size: 10, weight: .medium)).foregroundStyle(ArcticGlassTheme.textMuted)
                         }
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
                         .fill(stateAccentColor.opacity(0.12))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(stateAccentColor.opacity(0.45), lineWidth: 1)
-                        )
-                }
+                        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(stateAccentColor.opacity(0.45), lineWidth: 1))
+                )
             }
             .buttonStyle(.plain)
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
 
-            // Right Cluster: Quick-Switch (Watchlist) + PiP Toggle + Settings gear
-            HStack(spacing: 8) {
+            HStack(spacing: 7) {
+                hudManualScanButton
+
                 if appState.scanMode == .watchlist,
                    let cand = appState.latestCandidate,
                    cand.bucket.symbol != appState.activeChartSymbol {
                     Button {
-                        Task {
-                            _ = await bridgeController.switchDisplayedAsset(
-                                displayName: cand.displayName,
-                                marketKind: cand.bucket.marketKind
-                            )
-                        }
+                        Task { _ = await bridgeController.switchDisplayedAsset(displayName: cand.displayName, marketKind: cand.bucket.marketKind) }
                     } label: {
-                        Image(systemName: "arrow.right.circle.fill")
-                            .font(.system(size: 20))
-                            .foregroundStyle(ArcticGlassTheme.activeChipCyan)
+                        Image(systemName: "arrow.right.circle.fill").font(.system(size: 18)).foregroundStyle(ArcticGlassTheme.activeChipCyan)
                     }
                     .buttonStyle(.plain)
                 }
@@ -268,20 +198,18 @@ public struct SplitDeckView: View {
                     }
                 } label: {
                     Image(systemName: pipCoordinator.isPiPActive ? "pip.exit" : "pip.enter")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(pipCoordinator.isPiPActive ? ArcticGlassTheme.callMint : ArcticGlassTheme.textSecondary)
                 }
                 .buttonStyle(.plain)
 
                 Button(action: openSettings) {
-                    Image(systemName: "gearshape.fill")
-                        .font(.system(size: 16))
-                        .foregroundStyle(ArcticGlassTheme.textSecondary)
+                    Image(systemName: "gearshape.fill").font(.system(size: 15)).foregroundStyle(ArcticGlassTheme.textSecondary)
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 8)
         .arcticGlassCard(
             cornerRadius: 16,
             thermalDisableGlass: thermalMonitor.policy.disableBlurGlass,
@@ -290,12 +218,38 @@ public struct SplitDeckView: View {
         )
     }
 
+    private var hudManualScanButton: some View {
+        let state = appState.manualScanState
+        return Button {
+            appState.triggerManualScan(symbol: nil)
+        } label: {
+            VStack(spacing: 2) {
+                if state.isScanning {
+                    ProgressView().tint(ArcticGlassTheme.canvasTop).scaleEffect(0.68).frame(width: 15, height: 15)
+                } else {
+                    Image(systemName: "scope").font(.system(size: 14, weight: .bold)).frame(width: 15, height: 15)
+                }
+                Text(state.cooldownSeconds > 0 ? "\(state.cooldownSeconds)s" : "SCAN")
+                    .font(.system(size: 9, weight: .heavy)).tracking(0.5).monospacedDigit()
+            }
+            .foregroundStyle(state.canTriggerScan ? ArcticGlassTheme.canvasTop : ArcticGlassTheme.textPrimary)
+            .frame(width: 44, height: 42)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(state.canTriggerScan ? AnyShapeStyle(ArcticGlassTheme.callGradient) : AnyShapeStyle(ArcticGlassTheme.gaugeTrack))
+                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(state.canTriggerScan ? ArcticGlassTheme.callMint.opacity(0.65) : ArcticGlassTheme.iceCyan.opacity(0.35), lineWidth: 1))
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(!state.canTriggerScan)
+        .accessibilityLabel("Manual Scan Active Pair")
+    }
+
     private var diagnosticPopoverContent: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Signal Diagnostic Metadata (11 Fields)")
                 .font(.system(size: 14, weight: .bold))
                 .foregroundStyle(ArcticGlassTheme.textPrimary)
-
             if let c = appState.latestCandidate {
                 diagRow("1. Asset", c.displayName)
                 diagRow("2. Mode", c.bucket.marketKind.rawValue.uppercased())
@@ -322,14 +276,9 @@ public struct SplitDeckView: View {
 
     private func diagRow(_ label: String, _ value: String) -> some View {
         HStack {
-            Text(label)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(ArcticGlassTheme.textSecondary)
+            Text(label).font(.system(size: 11.5, weight: .medium)).foregroundStyle(ArcticGlassTheme.textSecondary)
             Spacer()
-            Text(value)
-                .font(.system(size: 12, weight: .bold))
-                .monospacedDigit()
-                .foregroundStyle(ArcticGlassTheme.textPrimary)
+            Text(value).font(.system(size: 12, weight: .bold)).monospacedDigit().foregroundStyle(ArcticGlassTheme.textPrimary)
         }
     }
 }
