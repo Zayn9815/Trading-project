@@ -1,9 +1,5 @@
 import Foundation
 
-/// Experimental `EntryMode.currentCandle` tick evaluator (`<= 1 Hz`):
-/// - Hard-blocked on `1m` (`30s` purchase lockout).
-/// - Permitted strictly within the first 20% of candle duration (`60s` on 5m, `360s` on 30m, `720s` on 1h) and outside lockout.
-/// - Requires 3 consecutive 1-second trigger evaluations (debounce) before emitting a confirmed candidate.
 public actor IntrabarEvaluator {
     private struct DebounceKey: Hashable {
         let symbol: String
@@ -18,6 +14,8 @@ public actor IntrabarEvaluator {
     }
 
     private var states: [DebounceKey: DebounceState] = [:]
+    private var firedCandleOpenTime: [DebounceKey: TimeInterval] = [:]
+    private var lockedDirection: [DebounceKey: TradeDirection] = [:]
 
     public init() {}
 
@@ -28,13 +26,26 @@ public actor IntrabarEvaluator {
     public func reset(symbol: String? = nil) {
         if let symbol {
             states = states.filter { $0.key.symbol != symbol }
+            firedCandleOpenTime = firedCandleOpenTime.filter { $0.key.symbol != symbol }
+            lockedDirection = lockedDirection.filter { $0.key.symbol != symbol }
         } else {
             states.removeAll()
+            firedCandleOpenTime.removeAll()
+            lockedDirection.removeAll()
         }
     }
 
-    /// Evaluates a forming candle tick with <= 1 Hz rate limiting and 3-second consecutive debounce.
-    /// Returns the confirmed `TradeDirection` ONLY when all timing, lockout, and 3-second debounce gates pass.
+    public func hasFired(symbol: String, timeframe: Timeframe, candleOpenTime: TimeInterval) -> Bool {
+        let key = DebounceKey(symbol: symbol, timeframe: timeframe)
+        return firedCandleOpenTime[key] == candleOpenTime
+    }
+
+    public func currentLockedDirection(symbol: String, timeframe: Timeframe, candleOpenTime: TimeInterval) -> TradeDirection? {
+        let key = DebounceKey(symbol: symbol, timeframe: timeframe)
+        guard firedCandleOpenTime[key] == candleOpenTime else { return nil }
+        return lockedDirection[key]
+    }
+
     public func evaluateTick(
         symbol: String,
         timeframe: Timeframe,
@@ -44,22 +55,31 @@ public actor IntrabarEvaluator {
         isCutoffLocked: Bool,
         proposedDirection: TradeDirection?
     ) -> TradeDirection? {
-        // Hard-block 1m intrabar
         guard EntryMode.currentCandle.isAllowed(for: timeframe) else { return nil }
-        guard !isCutoffLocked else {
-            states.removeValue(forKey: DebounceKey(symbol: symbol, timeframe: timeframe))
+
+        let key = DebounceKey(symbol: symbol, timeframe: timeframe)
+
+        if firedCandleOpenTime[key] == forming.openTime {
             return nil
         }
 
-        // Enforce strictly first 20% of candle duration
+        if let prevFiredOpen = firedCandleOpenTime[key], prevFiredOpen != forming.openTime {
+            firedCandleOpenTime.removeValue(forKey: key)
+            lockedDirection.removeValue(forKey: key)
+        }
+
+        guard !isCutoffLocked else {
+            states.removeValue(forKey: key)
+            return nil
+        }
+
         let elapsed = nowServerEpoch - forming.openTime
         let maxWindow = Self.maxEntryWindowSeconds(for: timeframe)
         guard elapsed >= 0.0 && elapsed <= maxWindow else {
-            states.removeValue(forKey: DebounceKey(symbol: symbol, timeframe: timeframe))
+            states.removeValue(forKey: key)
             return nil
         }
 
-        let key = DebounceKey(symbol: symbol, timeframe: timeframe)
         var st = states[key] ?? DebounceState(
             lastEvalMonotonicSec: -10.0,
             direction: nil,
@@ -67,7 +87,6 @@ public actor IntrabarEvaluator {
             candleOpenTime: forming.openTime
         )
 
-        // Reset on new candle
         if st.candleOpenTime != forming.openTime {
             st = DebounceState(
                 lastEvalMonotonicSec: -10.0,
@@ -75,9 +94,9 @@ public actor IntrabarEvaluator {
                 consecutiveCount: 0,
                 candleOpenTime: forming.openTime
             )
+            lockedDirection.removeValue(forKey: key)
         }
 
-        // Enforce <= 1 Hz evaluation cadence
         guard (nowMonotonicSec - st.lastEvalMonotonicSec) >= 0.95 else {
             return nil
         }
@@ -85,6 +104,12 @@ public actor IntrabarEvaluator {
 
         guard let dir = proposedDirection else {
             st.direction = nil
+            st.consecutiveCount = 0
+            states[key] = st
+            return nil
+        }
+
+        if let locked = lockedDirection[key], locked != dir {
             st.consecutiveCount = 0
             states[key] = st
             return nil
@@ -99,12 +124,13 @@ public actor IntrabarEvaluator {
         states[key] = st
 
         if st.consecutiveCount >= 3 {
-            // Reset count after firing so the same candle does not re-fire continuously
+            firedCandleOpenTime[key] = forming.openTime
+            lockedDirection[key] = dir
             st.consecutiveCount = 0
-            st.direction = nil
             states[key] = st
             return dir
         }
+
         return nil
     }
 }

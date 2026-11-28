@@ -86,28 +86,24 @@ final class AntiFlipAndConsensusTests: XCTestCase {
             timeframe: .m1,
             candleOpenTime: openTime,
             direction: .call,
-            phase: .preCloseArming,
+            phase: .formingPreClose,
             qualityScore: 80.0,
             nowServerEpoch: openTime + 55,
             commitAsEmitted: false
         )
-        if case .allow = first {} else {
-            XCTFail("Expected initial direction lock to be allowed, got \(first)")
-        }
+        XCTAssertTrue(first.isApproved)
 
         let flipAttempt = await guardActor.evaluateAndLock(
             symbol: "EURUSD_otc",
             timeframe: .m1,
             candleOpenTime: openTime,
             direction: .put,
-            phase: .preCloseArming,
+            phase: .formingPreClose,
             qualityScore: 95.0,
             nowServerEpoch: openTime + 56,
             commitAsEmitted: false
         )
-        if case .reject = flipAttempt {} else {
-            XCTFail("Expected opposite direction flip on same candle to be rejected, got \(flipAttempt)")
-        }
+        XCTAssertFalse(flipAttempt.isApproved, "Opposite direction flip on same candle must be rejected")
     }
 
     func testArmingStateMachineAbortsOnMidCandleFlipInsteadOfFlipping() async {
@@ -177,7 +173,7 @@ final class AntiFlipAndConsensusTests: XCTestCase {
                 firedCount += 1
             }
         }
-        XCTAssertEqual(firedCount, 1, "IntrabarEvaluator must fire at most once per candle and never flip to PUT later in the same candle")
+        XCTAssertEqual(firedCount, 1)
     }
 
     func testConsensusHardVetoesConflictingStrategies() {
